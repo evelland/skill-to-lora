@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "skill-to-lora-demo"
+version = "0.1.0"
+description = "Minimal, measurable procedural SKILL.md to LoRA demonstration"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "torch>=2.3,<3",
+  "transformers>=4.45,<5",
+  "peft>=0.12,<1",
+  "accelerate>=0.33,<2",
+]
+
+[tool.setuptools.packages.find]
+include = ["skill2lora*"]
