@@ -231,6 +231,39 @@ class CostAndReplayTests(unittest.TestCase):
                              "complete_candidates_not_training_approved")
             self.assertEqual(inspect_replay(out)["usage"]["calls"],0)
 
+    def test_explicit_partial_recovery_and_freeze_completed_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source=completed_source(tmp)
+            out=Path(tmp)/"partial_replay"
+            prepare_replay(source,out,mode="verifier_only",
+                judge_provider="openai",judge_model="new-judge")
+            demos=core.rows_from(out/"demonstrations.jsonl")
+            partial=[{**r,"verifier":{"passed":True}} for r in demos[:5]]
+            (out/"checked.jsonl").write_text(
+                "".join(d.canonical(row)+"\n" for row in partial))
+            calls=[]
+            def fake_resume(root,phase):
+                calls.append(phase)
+                completed=[{**r,"verifier":{"passed":True}}
+                           for r in demos]
+                (root/"checked.jsonl").write_text(
+                    "".join(d.canonical(row)+"\n" for row in completed))
+                return {"checked":20}
+            with self.assertRaisesRegex(FileExistsError,"resume-partial"):
+                run_replay_phase(out,"verification",
+                    authorize_billing=True,runner=fake_resume)
+            self.assertEqual(calls,[])
+            run_replay_phase(out,"verification",
+                authorize_billing=True,resume_partial=True,runner=fake_resume)
+            self.assertEqual(calls,["verification"])
+            self.assertEqual(inspect_replay(out)["next_phase"],"pair_review")
+            with self.assertRaisesRegex(ValueError,"requires an existing"):
+                run_replay_phase(out,"pair_review",
+                    authorize_billing=True,resume_partial=True,runner=fake_resume)
+            (out/"checked.jsonl").write_text("corrupted")
+            with self.assertRaisesRegex(ValueError,"Completed replay output changed"):
+                inspect_replay(out)
+
     def test_rates_are_explicit_and_incomplete_estimate_is_not_false_quote(self):
         with tempfile.TemporaryDirectory() as tmp:
             source=completed_source(tmp)
