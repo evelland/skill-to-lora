@@ -55,6 +55,11 @@ class FakeTeacher:
         if schema_name in ('demonstration_check', 'skill_evaluation'):
             return {'passes': self.mode == 'pass', 'critical_violation':self.mode != 'pass',
                     'rule_coverage':['R1'], 'violations': [] if self.mode == 'pass' else ['insufficient evidence'],
+                    'diagnostic_findings': [] if self.mode == 'pass' else [{
+                        'kind': 'inadequate_evidence', 'severity': 'material',
+                        'rule_ids': ['R1'], 'evidence': 'A required claim lacks support',
+                        'recommendation': 'Provide the missing evidence or qualify the claim',
+                    }],
                     'rationale':'Compared response to stated requirements'}
         raise AssertionError('Unexpected schema')
 
