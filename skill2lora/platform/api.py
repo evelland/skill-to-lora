@@ -8,7 +8,13 @@ from pathlib import Path
 from .contracts import SpecError, SpecRequest, describe, preview
 
 MAX_BODY_BYTES = 180_000
-SITE = Path(__file__).resolve().parents[2] / "apps" / "web" / "index.html"
+WEB_ROOT = Path(__file__).resolve().parents[2] / "apps" / "web"
+SITE = WEB_ROOT / "index.html"
+ASSETS = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -25,12 +31,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             self._json(200, {"status": "ok", "mode": "local_preview"})
-        elif self.path == "/":
-            page = SITE.read_bytes()
+        elif self.path in ASSETS:
+            filename, mime = ASSETS[self.path]
+            page = (WEB_ROOT / filename).read_bytes()
             self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(page)))
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(page)
         else:
