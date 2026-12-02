@@ -134,7 +134,7 @@ class ProviderTests(unittest.TestCase):
         fenced = {
             **RESULT,
             "output": [{"type":"message", "content":[
-                {"type":"output_text", "text": '```json\\n{"result":"ok"}\\n```'}]}],
+                {"type":"output_text", "text": '```json\n{"result":"ok"}\n```'}]}],
         }
         model = ProviderTeacher(
             "deepseek", "deepseek-v4-pro", transport=lambda _: fenced)
