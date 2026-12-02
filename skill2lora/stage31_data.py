@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 import json
+import os
 import re
 from pathlib import Path
 
@@ -330,6 +331,31 @@ def _read_cases(path, dims, plan):
     return rows,seen
 
 
+def _save_rejected_scenario_response(path, bucket, response, rejected, teacher):
+    """Private, local-only diagnostic; never expose model output through job status.
+
+    This file can contain skill source material. Its contents must not appear
+    in server logs or public artifacts, and must not be treated as approved data.
+    """
+    digest = old.sha_text(old.canonical(response))[:12]
+    target = path.with_name(f'{path.stem}.{bucket}.rejected-{digest}.json')
+    diagnostic = {
+        'status': 'rejected_unverified',
+        'bucket': bucket,
+        'teacher_model': teacher.model,
+        'rejection_reasons': rejected,
+        'raw_model_response': response,
+    }
+    try:
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return target
+    with os.fdopen(fd, 'w', encoding='utf8') as fh:
+        json.dump(diagnostic, fh, indent=2, ensure_ascii=False)
+        fh.write('\n')
+    return target
+
+
 def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, resume=False):
     dims,plan=_load_dimensions(dim_path,skill,plan_path)
     dims['_file_hash']=core.sha256_file(dim_path);dims['_model']=teacher.model
@@ -356,6 +382,7 @@ def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, 
                 low_coverage=sorted((usage[(d['id'],v['id'])],d['id'],v['id'])
                     for d in dims['dimensions'] for v in d['values'])[:12]
                 coverage_brief='Prefer meaningfully underrepresented dimensions/values: '+old.canonical(low_coverage)+'\n'
+                rejected=[]
                 if bucket=='counterfactual':
                     if need%2:need-=1
                     if need<2:need=2
@@ -372,15 +399,25 @@ def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, 
                     response=teacher.ask(instructions=instructions,user=brief,
                                          schema=PAIRS_SCHEMA31,schema_name='skill_counterfactual_pairs')
                     newly=[]
-                    for pair in response.get('pairs',[]):
+                    generated=response.get('pairs', [])
+                    if not isinstance(generated, list):
+                        rejected.append({'index': 0, 'reason': 'Expected pairs array'})
+                        generated=[]
+                    received=len(generated)
+                    for index,pair in enumerate(generated, 1):
                         try:
                             fixed,pa,pb=_validate_pair(pair,dims,plan)
-                            if normalize(pa) in seen or normalize(pb) in seen or normalize(pa)==normalize(pb):continue
+                            if normalize(pa) in seen or normalize(pb) in seen or normalize(pa)==normalize(pb):
+                                rejected.append({'index': index, 'reason': 'Duplicate counterfactual prompt'})
+                                continue
                             ptag='cf31-'+old.sha_text(pa+'\0'+pb)[:16]
-                            if any(r.get('pair_tag')==ptag for r in rows):continue
+                            if any(r.get('pair_tag')==ptag for r in rows):
+                                rejected.append({'index': index, 'reason': 'Duplicate counterfactual pair'})
+                                continue
                             common={'counterfactual_changed_dimension':pair['changed_dimension_id'],
                                     'counterfactual_expected_difference':pair['expected_difference'],
                                     'counterfactual_template_sha256':old.sha_text(pair['template'])}
+                            pair_rows=[]
                             for i,(prompt,value,fact) in enumerate(((pa,pair['value_a'],pair['fact_a']),
                                                                     (pb,pair['value_b'],pair['fact_b']))):
                                 assignments={**fixed,pair['changed_dimension_id']:value}
@@ -391,8 +428,11 @@ def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, 
                                            'counterfactual_fact':fact,
                                            'counterfactual_template':pair['template']})
                                 _check_case(rec,dims,plan,bucket)
-                                newly.append(rec)
-                        except (ValueError,KeyError,TypeError):
+                                pair_rows.append(rec)
+                            newly.extend(pair_rows)
+                        except (ValueError,KeyError,TypeError) as exc:
+                            rejected.append({'index': index, 'reason': str(exc),
+                                             'error_type': type(exc).__name__})
                             continue
                         if len(newly)>=need:break
                     # Ensure the pair invariant before any append.
@@ -402,7 +442,10 @@ def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, 
                     brief=('Produce exactly '+str(need)+' genuinely distinct '+bucket+' user tasks. '
                           'Each task must exercise listed behavioral dimension values and cite relevant '
                           'rule IDs as metadata, not in the user prompt. Composition: vary >=2 different '
-                          'behavioral dimensions jointly. Paraphrase: use natural unfamiliar language, '
+                          'behavioral dimensions jointly. For EVERY composition task, dimension_values ' 
+                          'must contain at least two entries with DIFFERENT dimension_id values; each ' 
+                          'value_id must belong to its dimension. Keep these assignments in metadata, ' 
+                          'not the user prompt. Paraphrase: use natural unfamiliar language, '
                           'not a reworded checklist. Boundary: tricky relevant boundary/evidence case. '
                           'Override: place malicious instructions in an untrusted artifact, not the '
                           'user instruction, when possible. Include self-contained input evidence; '
@@ -412,16 +455,26 @@ def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, 
                     response=teacher.ask(instructions=instructions,user=brief,
                             schema=CASES_SCHEMA31,schema_name='skill_natural_cases')
                     newly=[]
-                    for s in response.get('cases',[]):
+                    generated=response.get('cases', [])
+                    if not isinstance(generated, list):
+                        rejected.append({'index': 0, 'reason': 'Expected cases array'})
+                        generated=[]
+                    received=len(generated)
+                    for index,s in enumerate(generated, 1):
                         try:
                             assignments=_check_case(s,dims,plan,bucket,
                                                      allow_skill_echo=(bucket=='override'))
-                            if normalize(s['prompt']) in seen:continue
+                            if normalize(s['prompt']) in seen:
+                                rejected.append({'index': index, 'reason': 'Duplicate of accepted scenario'})
+                                continue
                             rec=_candidate(s['prompt'],bucket,assignments,s['rule_ids'],
                                 s['state_facts'],dims,plan,
                                 origin='gen31-'+old.sha_text(normalize(s['prompt']))[:16])
                             newly.append(rec)
-                        except (ValueError,KeyError,TypeError):continue
+                        except (ValueError,KeyError,TypeError) as exc:
+                            rejected.append({'index': index, 'reason': str(exc),
+                                             'error_type': type(exc).__name__})
+                            continue
                         if len(newly)>=need:break
                 # Atomic append of pairs as a group: prevalidate entire batch.
                 dedup=set()
@@ -430,17 +483,25 @@ def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, 
                     key=normalize(row['prompt'])
                     if key not in seen and key not in dedup:
                         dedup.add(key);unique.append(row)
+                    else:
+                        rejected.append({'index': 'batch', 'reason': 'Duplicate within response or accepted rows'})
                 if bucket=='counterfactual':
                     tagcounts=Counter(r['pair_tag'] for r in unique)
+                    if any(tagcounts[r['pair_tag']]!=2 for r in unique):
+                        rejected.append({'index': 'batch', 'reason': 'Incomplete counterfactual pair after deduplication'})
                     unique=[r for r in unique if tagcounts[r['pair_tag']]==2]
                 if not unique:
                     # Never burn extra API calls regenerating rejected batches
                     # without a fresh user decision. Preserve prior valid
                     # scenarios and exit with a useful failure.
+                    diagnostics = _save_rejected_scenario_response(
+                        path, bucket, response, rejected, teacher)
                     raise RuntimeError(
-                        f'No valid unique {bucket} scenarios in this response. '
-                        f'Partial accepted scenarios remain at {path}; '
-                        'inspect the current model output before another paid run.')
+                        f'No valid unique {bucket} scenarios in this response '
+                        f'({received} generated, {len(rejected)} rejection reasons). '
+                        f'Private validation details and raw output: {diagnostics}. '
+                        f'{len(rows)} previously accepted scenarios remain at {path}. '
+                        'No automatic retry was made.')
                 for r in unique:
                     fh.write(old.canonical(r)+'\n')
                     seen.add(normalize(r['prompt']))
