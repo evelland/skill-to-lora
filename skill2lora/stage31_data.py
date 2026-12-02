@@ -6,6 +6,8 @@ only occur when an explicit teacher/judge object is supplied to a generation ste
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+import fcntl
+import hashlib
 import json
 import os
 import re
@@ -558,6 +560,118 @@ def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, 
     return {'out':str(path),'count':len(rows),'buckets':dict(counts),
             'pair_count':len({r['pair_tag'] for r in rows if r.get('pair_tag')}),
             'status':'UNLABELED; needs demonstration, verification, and human review'}
+
+
+def recover_rejected_natural_case(skill, plan_path, dim_path, out, rejected_path, *,
+                                  candidate_index=1, apply=False):
+    """Explicit, *offline* recovery of one previously rejected natural task.
+
+    This is restricted to a failed/interrupted local Stage 3.1 scenarios job,
+    using the identical approved source, plan, dimensions, generator identity,
+    and quota. It does not call a model, relabel output, or approve training data.
+    A dry run is the default; --apply is always an explicit user decision.
+    Counterfactual pairs are intentionally excluded to protect pair integrity.
+    """
+    path = Path(out)
+    rejected_path = Path(rejected_path)
+    root = path.parent
+    if (path.name != 'scenarios.jsonl' or
+            rejected_path.parent.resolve() != root.resolve() or
+            not rejected_path.name.startswith('scenarios.') or
+            '.rejected-' not in rejected_path.name):
+        raise ValueError('Recovery requires a same-run rejected scenario file')
+    if not isinstance(candidate_index, int) or isinstance(candidate_index, bool) or candidate_index < 1:
+        raise ValueError('Candidate index must be a positive integer')
+
+    with (root / '.worker.lock').open('a', encoding='utf8') as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError('A worker is still active for this run') from None
+        try:
+            manifest = json.loads((root / 'manifest.json').read_text(encoding='utf8'))
+            config = json.loads((root / 'config.json').read_text(encoding='utf8'))
+            if (manifest.get('status') not in ('failed', 'interrupted') or
+                    manifest.get('phase') != 'scenarios' or
+                    manifest.get('completed_phases') != ['plan', 'dimensions'] or
+                    manifest.get('config') != config):
+                raise ValueError('Recovery requires a failed scenario phase and unchanged run config')
+            if (manifest.get('source_sha256') != core.sha256_file(skill) or
+                    Path(skill).resolve() != (root / 'SKILL.md').resolve() or
+                    Path(plan_path).resolve() != (root / 'plan.json').resolve() or
+                    Path(dim_path).resolve() != (root / 'dimensions.json').resolve()):
+                raise ValueError('Recovery source and approved artifact paths must match the run')
+            approvals = manifest.get('approvals', {})
+            if (not isinstance(approvals, dict) or
+                    any(phase not in approvals or
+                        approvals[phase].get('sha256') != core.sha256_file(root / filename)
+                        for phase, filename in [('plan', 'plan.json'),
+                                                ('dimensions', 'dimensions.json')])):
+                raise ValueError('Recovery requires unchanged approved plan and dimensions')
+            ledger = json.loads((root / 'calls.json').read_text(encoding='utf8'))
+            if (not isinstance(ledger.get('calls'), int) or
+                    not isinstance(ledger.get('reported_tokens'), int) or
+                    ledger['calls'] < 0 or ledger['reported_tokens'] < 0 or
+                    ledger['calls'] > config['max_api_calls'] or
+                    ledger['reported_tokens'] > config['max_total_tokens']):
+                raise ValueError('Saved provider usage ledger is invalid or over budget')
+
+            rejected = json.loads(rejected_path.read_text(encoding='utf8'))
+            bucket = rejected.get('bucket')
+            if (rejected.get('status') != 'rejected_unverified' or
+                    bucket not in BUCKETS[:-1]):
+                raise ValueError('Only rejected natural scenarios can be recovered')
+            expected_model = (config.get('scenario_provider', 'openai') + ':' +
+                              config['scenario_model'])
+            if rejected.get('teacher_model') != expected_model:
+                raise ValueError('Rejected response came from a different scenario model')
+            cases = (rejected.get('raw_model_response') or {}).get('cases')
+            if not isinstance(cases, list) or candidate_index > len(cases):
+                raise ValueError('Rejected candidate index is outside the recorded response')
+            candidate = cases[candidate_index-1]
+            dims, plan = _load_dimensions(dim_path, skill, plan_path)
+            dims['_file_hash'] = core.sha256_file(dim_path)
+            dims['_model'] = expected_model
+            assigns = _check_case(candidate, dims, plan, bucket,
+                                  allow_skill_echo=(bucket == 'override'))
+            rows, seen = _read_cases(path, dims, plan) if path.exists() else ([], set())
+            counts = Counter(r['bucket'] for r in rows)
+            quotas = quota(config['count'])
+            if (counts[bucket] >= quotas[bucket] or
+                    any(counts[b] > quotas[b] for b in BUCKETS) or
+                    len(rows) >= config['count']):
+                raise ValueError('Scenario quota is already full')
+            if normalize(candidate['prompt']) in seen:
+                raise ValueError('Candidate was already accepted in this run')
+
+            source_digest = hashlib.sha256(rejected_path.read_bytes()).hexdigest()
+            rec = _candidate(candidate['prompt'], bucket, assigns,
+                             candidate['rule_ids'], candidate['state_facts'],
+                             dims, plan,
+                             origin='gen31-'+old.sha_text(normalize(candidate['prompt']))[:16],
+                             extra={'recovery_provenance': {
+                                 'method': 'explicit_offline_revalidation',
+                                 'rejected_file_sha256': source_digest,
+                                 'candidate_index': candidate_index,
+                                 'human_training_approval': False,
+                             }})
+            summary = {
+                'bucket': bucket, 'accepted_before': len(rows),
+                'accepted_after': len(rows)+1, 'scenario_id': rec['id'],
+                'source_rejected_sha256': source_digest,
+                'status': 'UNLABELED, UNVERIFIED, NOT HUMAN APPROVED',
+                'applied': bool(apply),
+                'note': 'No model call was made; original run budget and approvals are unchanged.',
+            }
+            if apply:
+                # The worker lock remains held through validation and append.
+                with path.open('a', encoding='utf8') as fh:
+                    fh.write(old.canonical(rec)+'\n')
+                    fh.flush()
+                    os.fsync(fh.fileno())
+            return summary
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def _read_metadata_jsonl(path):
