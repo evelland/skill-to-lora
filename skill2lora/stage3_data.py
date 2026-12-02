@@ -345,7 +345,7 @@ def verify(skill: str | Path, plan_path: str | Path, source: str | Path, out: st
                       'Separate material behavioral failures (wrong conclusion, unsupported '
                       'claim, omitted mandatory behavior) from minor completeness suggestions '
                       '(optional edge tests, extra detail, presentation). Diagnose each issue '
-                      'as a typed diagnostic_finding with severity, cited rule IDs, concrete '
+                      'in diagnostic_findings with severity, cited rule IDs, concrete '
                       'evidence and an actionable recommendation. Only material behavioral '
                       'failures belong in violations and must set passes=false. Minor optional '
                       'suggestions alone do not force a failure; still report them. If genuinely '
