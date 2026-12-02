@@ -239,7 +239,8 @@ class Stage31Jobs:
             # Do not modify job state or add keys until all preconditions pass.
             phases_to_run = None
             finished_phase = None
-same
+            if not job["status"].startswith("awaiting_"):
+                next_index = len(job["completed_phases"])
                 if next_index >= len(PHASES):
                     raise Stage31Error("No unfinished phase to resume")
                 next_phase = PHASES[next_index]
