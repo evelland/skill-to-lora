@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from . import core
-from .quality import grade_judge_response
+from .quality import grade_judge_response, meaningful_review_note
 from .stage3_teacher import (ANSWER_SCHEMA, CASES_SCHEMA, JUDGE_SCHEMA, PLAN_SCHEMA)
 
 BUCKETS = ('normal', 'paraphrase', 'composition', 'boundary', 'override', 'counterfactual')
@@ -405,8 +405,9 @@ def approve(skill: str | Path, plan_path: str | Path, source: str | Path,
             if allow_rejected and human.get('approved') is False and human.get('note', '').strip():
                 continue
             raise ValueError(f'Example {row["id"]} not explicitly reviewed and approved')
-        if not isinstance(human.get('note'), str) or len(human['note'].strip()) < 16:
-            raise ValueError(f'Missing substantive review note for {row["id"]}')
+        if not meaningful_review_note(human.get('note')):
+            raise ValueError(f'Missing substantive review note for {row["id"]}; '
+                             'placeholder or repeated filler notes are not allowed')
         verifier = row.get('verifier') or {}
         if verifier.get('passed') is not True:
             raise ValueError(f'Verifier failed for {row["id"]}; revise and reverify first')
