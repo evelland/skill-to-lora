@@ -135,16 +135,50 @@ class Stage31Jobs:
             (root / "config.json").write_text(json.dumps(request), encoding="utf8")
             (root / "calls.json").write_text(json.dumps({"calls": 0, "reported_tokens": 0}), encoding="utf8")
             imported_plan = payload.get("existing_plan")
+            plan_text = payload.get("existing_plan_text")
+            if plan_text is not None:
+                # Preserve exact original plan.json bytes on recovery, rather
+                # than reserializing JSON and changing its provenance digest.
+                if not isinstance(plan_text, str) or len(plan_text.encode("utf8")) > 180000:
+                    temp.cleanup()
+                    raise Stage31Error("Original plan.json text must be UTF-8 under 180KB")
+                try:
+                    original_plan = json.loads(plan_text)
+                except (TypeError, ValueError):
+                    temp.cleanup()
+                    raise Stage31Error("Original plan.json text is not valid JSON")
+                if (not isinstance(original_plan, dict) or
+                        (imported_plan is not None and imported_plan != original_plan)):
+                    temp.cleanup()
+                    raise Stage31Error("Original plan file and selected plan object differ")
+                imported_plan = original_plan
             if imported_plan is not None:
                 try:
                     if (not isinstance(imported_plan, dict) or
                             len(json.dumps(imported_plan)) > 160000):
                         raise ValueError("Malformed or oversized existing_plan")
-                    # Reproduce stage3_data.write_json bytes, so the archived
-                    # rejected draft's plan SHA-256 stays valid after import.
-                    (root / "plan.json").write_text(
+                    # Old jobs may have been exported with different whitespace.
+                    # Trust the JSON structure only after exact skill/quote checks.
+                    canonical_plan = (
                         json.dumps(imported_plan, ensure_ascii=False,
-                                   sort_keys=True, indent=2) + "\n", encoding="utf8")
+                                   sort_keys=True, indent=2) + "\n")
+                    if plan_text is None:
+                        plan_text = canonical_plan
+                    else:
+                        # Earlier UI exports lost the original JSON whitespace.
+                        # If the canonical research writer recreates EXACTLY the
+                        # archived draft digest, prefer its bytes. Never accept
+                        # a plan merely because its contents seem similar.
+                        prior_draft = payload.get("existing_dimensions_draft")
+                        original_hash = (prior_draft.get("plan_sha256")
+                                         if isinstance(prior_draft, dict) else None)
+                        if (isinstance(original_hash, str)
+                                and sha256(plan_text.encode("utf8")).hexdigest()
+                                != original_hash
+                                and sha256(canonical_plan.encode("utf8")).hexdigest()
+                                == original_hash):
+                            plan_text = canonical_plan
+                    (root / "plan.json").write_text(plan_text, encoding="utf8")
                     from skill2lora.stage3_data import load_plan
                     load_plan(root / "plan.json", root / "SKILL.md")
                 except (ValueError, TypeError, KeyError, OSError):
@@ -156,17 +190,33 @@ class Stage31Jobs:
                 if imported_plan is None:
                     temp.cleanup()
                     raise Stage31Error("Import the matching plan before a rejected dimensions draft")
-                expected_skill = sha256((root / "SKILL.md").read_bytes()).hexdigest()
+                # Match the research pipeline's *decoded text* skill hash,
+                # including Python's universal newline normalization.
+                from skill2lora.stage3_data import sha_text
+                expected_skill = sha_text((root / "SKILL.md").read_text(encoding="utf8"))
                 expected_plan = sha256((root / "plan.json").read_bytes()).hexdigest()
                 if (not isinstance(imported_draft, dict)
                         or len(json.dumps(imported_draft)) > 240000
                         or imported_draft.get("status") != "rejected_unverified"
-                        or not isinstance(imported_draft.get("candidate"), dict)
-                        or imported_draft.get("skill_sha256") != expected_skill
-                        or imported_draft.get("plan_sha256") != expected_plan):
+                        or not isinstance(imported_draft.get("candidate"), dict)):
                     temp.cleanup()
                     raise Stage31Error(
-                        "Rejected dimensions draft does not match this exact skill/plan")
+                        "Rejected draft is not a valid unverified dimensions candidate")
+                if imported_draft.get("skill_sha256") != expected_skill:
+                    old_skill = imported_draft.get("skill_sha256")
+                    temp.cleanup()
+                    raise Stage31Error(
+                        "Rejected draft SKILL.md hash differs from the selected skill "
+                        f"(draft {str(old_skill)[:12]}, selected {expected_skill[:12]}). "
+                        "Use the SKILL.md from the same original run.")
+                if imported_draft.get("plan_sha256") != expected_plan:
+                    old_plan = imported_draft.get("plan_sha256")
+                    temp.cleanup()
+                    raise Stage31Error(
+                        "Rejected draft plan.json hash differs from the selected plan "
+                        f"(draft {str(old_plan)[:12]}, selected {expected_plan[:12]}). "
+                        "Use the exact original plan.json file from the draft's job; "
+                        "different JSON formatting or a different run changes the hash.")
                 draft_path = root / "dimensions.rejected-imported.json"
                 draft_path.write_text(
                     json.dumps(imported_draft, ensure_ascii=False), encoding="utf8")

@@ -8,7 +8,7 @@
   const sections = ['define', 'review', 'pipeline'];
   const current = { kind: 'skill', plan: null, records: [], selected: 0, prompts: [], generated: [], workerReady: false, running: false,
     stage31: {id: null, polling: false, artifact: null, screened: [], audit: null,
-      existingPlan: null, existingDraft: null} };
+      existingPlan: null, existingPlanText: null, existingDraft: null} };
   const MAX_CHARS = 80000;
   const MAX_JSONL_BYTES = 5_000_000;
   const MAX_EXAMPLES = 250;
@@ -302,18 +302,23 @@
     if (!file) return;
     try {
       if (file.size > 160000) throw new Error('Plan file must be under 160KB.');
-      const doc = JSON.parse(await file.text());
+      const planText = await file.text();
+      const doc = JSON.parse(planText);
       if (!doc || typeof doc !== 'object' || Array.isArray(doc) ||
           typeof doc.skill_sha256 !== 'string' || !Array.isArray(doc.rules)) {
         throw new Error('Expected a previous source-grounded plan.json object.');
       }
       current.stage31.existingPlan = doc;
+      // Keep original plan bytes for SHA-256 provenance rather than
+      // reconstructing the file from a parsed object.
+      current.stage31.existingPlanText = planText;
       current.stage31.existingDraft = null;
       $('stage31-draft-state').textContent = 'optional · requires matching plan';
       $('stage31-plan-state').textContent = 'recovered plan loaded · source validation on submit';
       setError('input-error', '');
     } catch (error) {
       current.stage31.existingPlan = null;
+      current.stage31.existingPlanText = null;
       $('stage31-plan-state').textContent = 'plan rejected';
       setError('input-error', error.message);
     }
@@ -469,7 +474,8 @@
         max_total_tokens: Number($('stage31-tokens').value),
         analysis_max_output_tokens: Number($('stage31-analysis-output').value),
         acknowledge_api_billing: $('stage31-consent').checked,
-        ...(current.stage31.existingPlan ? {existing_plan: current.stage31.existingPlan} : {}),
+        ...(current.stage31.existingPlanText ?
+          {existing_plan_text: current.stage31.existingPlanText} : {}),
         ...(current.stage31.existingDraft ?
           {existing_dimensions_draft: current.stage31.existingDraft} : {})
       };

@@ -422,6 +422,95 @@ class StateMachineTests(unittest.TestCase):
         with self.assertRaisesRegex(Stage31Error, "matching plan"):
             self.manager.submit({**REQUEST, "existing_dimensions_draft":draft})
 
+    def test_exact_plan_bytes_preserve_draft_hash_on_recovery(self):
+        # Raw plan bytes can differ from the canonical JSON writer's output
+        # even when its semantic contents are identical. Preserve provenance.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "SKILL.md").write_text(SOURCE, encoding="utf8")
+            fake_stage(root, "plan")
+            plan = json.loads((root / "plan.json").read_text())
+        raw = json.dumps(plan, ensure_ascii=False, indent=4) + "\n"
+        draft = {
+            "candidate": {"dimensions":[{"id":"D1","source_quote":"not in skill"}]},
+            "status":"rejected_unverified", "error":"source anchoring",
+            "skill_sha256":sha256(SOURCE.encode("utf8")).hexdigest(),
+            "plan_sha256":sha256(raw.encode("utf8")).hexdigest(),
+        }
+        recovered = self.manager.submit({
+            **REQUEST, "existing_plan_text":raw,
+            "existing_dimensions_draft":draft,
+        })
+        job = self.manager._job(recovered["job_id"])
+        self.assertEqual(recovered["status"], "awaiting_plan_approval")
+        self.assertEqual((job["root"] / "plan.json").read_text(), raw)
+        self.assertEqual(recovered["usage"]["calls"], 0)
+        with self.assertRaisesRegex(Stage31Error, "plan.json hash differs"):
+            self.manager.submit({
+                **REQUEST, "existing_plan":plan,
+                "existing_dimensions_draft":draft,
+            })
+        with self.assertRaisesRegex(Stage31Error, "SKILL.md hash differs"):
+            self.manager.submit({
+                **REQUEST, "existing_plan_text":raw,
+                "existing_dimensions_draft":{
+                    **draft, "skill_sha256":"bad-hash"
+                },
+            })
+
+    def test_exported_plan_json_recovers_exact_original_hash(self):
+        # The prior browser/API export used different JSON whitespace and
+        # often had no terminal newline. The original stage3_data writer
+        # uses sorted keys, indent=2 and a newline. Recover ONLY when the
+        # canonical reconstruction exactly matches the archived draft hash.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "SKILL.md").write_text(SOURCE, encoding="utf8")
+            fake_stage(root, "plan")
+            plan = json.loads((root / "plan.json").read_text())
+        previous_ui_export = json.dumps(plan, ensure_ascii=False, indent=2)
+        canonical = json.dumps(plan, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+        self.assertNotEqual(
+            sha256(previous_ui_export.encode("utf8")).hexdigest(),
+            sha256(canonical.encode("utf8")).hexdigest())
+        draft = {
+            "status":"rejected_unverified", "error":"source anchoring",
+            "candidate":{"dimensions":[{"id":"D1", "source_quote":"invented"}]},
+            "skill_sha256":sha256(SOURCE.encode("utf8")).hexdigest(),
+            "plan_sha256":sha256(canonical.encode("utf8")).hexdigest(),
+        }
+        response = self.manager.submit({
+            **REQUEST, "existing_plan_text":previous_ui_export,
+            "existing_dimensions_draft":draft,
+        })
+        self.assertEqual(response["status"], "awaiting_plan_approval")
+        self.assertEqual(response["usage"]["calls"], 0)
+        root = self.manager._job(response["job_id"])["root"]
+        self.assertEqual((root / "plan.json").read_text(), canonical)
+
+    def test_hash_check_uses_normalized_skill_text(self):
+        # pathlib.read_text normalizes CRLF, as stage3_data.read_skill does.
+        # Hashing raw bytes instead breaks valid Windows-edited skill drafts.
+        crlf = SOURCE.replace("\n", "\r\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "SKILL.md").write_text(crlf, encoding="utf8")
+            fake_stage(root, "plan")
+            plan = json.loads((root / "plan.json").read_text())
+            plan["skill_sha256"] = sha256(SOURCE.encode("utf8")).hexdigest()
+        raw = json.dumps(plan, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+        draft = {
+            "candidate":{"dimensions":[{"id":"D1","source_quote":"no-match"}]},
+            "status":"rejected_unverified", "error":"bad anchor",
+            "skill_sha256":sha256(SOURCE.encode("utf8")).hexdigest(),
+            "plan_sha256":sha256(raw.encode("utf8")).hexdigest(),
+        }
+        created = self.manager.submit({
+            **REQUEST, "source":crlf, "existing_plan_text":raw,
+            "existing_dimensions_draft":draft,
+        })
+        self.assertEqual(created["status"], "awaiting_plan_approval")
+
     def test_worker_passes_imported_draft_to_repair_function(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

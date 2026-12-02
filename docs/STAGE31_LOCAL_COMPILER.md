@@ -234,3 +234,57 @@ requires a byte-for-byte Python substring match; punctuation,
 whitespace, Unicode differences and paraphrasing can all cause a
 rejection. A local rejected draft is *debugging evidence*, not a
 training label.
+
+## Troubleshooting rejected draft provenance during import
+
+The draft's `skill_sha256` is computed from the decoded, newline-normalized
+`SKILL.md` text; the draft's `plan_sha256` is computed from the **exact
+bytes** of `plan.json` in the original failed job. The recovery importer
+never ignores either check.
+
+After the provenance fix, the plan-file uploader retains the file's original
+text so its byte hash can be reproduced. For earlier plans exported as
+`recovered-plan.json` through the status API, whose JSON formatting can
+differ, the importer also reconstructs the official Stage 3 JSON writer format.
+It uses that reconstruction **only if its SHA-256 exactly equals the hash in
+the selected rejected draft**. Otherwise the import remains rejected.
+
+The server now reports which digest disagrees, with short hash prefixes.
+A mismatch in the skill means the uploaded source is from the wrong job or
+changed in content; a plan mismatch means the draft and selected plan likely
+came from different runs, or the plan was rewritten. Copy both artifacts
+directly from the *same* `skill2lora-stage31-*` directory if available.
+**Do not** manually edit the draft's hashes to silence the mismatch.
+
+Diagnose local files without contacting an API:
+
+```bash
+python - <<'PY'
+from pathlib import Path
+from hashlib import sha256
+import json
+folder = Path.home() / "Desktop/stage31-recovery"
+skill = folder / "SKILL.md"
+plan = folder / "plan.json"
+draft = json.loads(next(folder.glob("dimensions.rejected-*.json")).read_text())
+def digest(content):
+    return sha256(content).hexdigest()
+skill_hash = digest(skill.read_text(encoding="utf8").encode("utf8"))
+plan_hash = digest(plan.read_bytes())
+obj = json.loads(plan.read_text(encoding="utf8"))
+canonical_hash = digest((json.dumps(obj, ensure_ascii=False,
+                                   sort_keys=True, indent=2) + "\n").encode("utf8"))
+print("skill matches draft:", skill_hash == draft.get("skill_sha256"))
+print("raw plan matches draft:", plan_hash == draft.get("plan_sha256"))
+print("canonical plan matches draft:", canonical_hash == draft.get("plan_sha256"))
+print("draft plan hash:", draft.get("plan_sha256"))
+print("raw plan hash:", plan_hash)
+print("canonical plan hash:", canonical_hash)
+PY
+```
+
+If the skill matches and either the raw or canonical plan matches, the
+current importer should recover without a new paid plan call. If neither
+plan digest matches, find the original `plan.json` from the same run that
+produced the rejected draft. Re-running analysis would generate a new plan,
+not repair provenance for the old draft.
