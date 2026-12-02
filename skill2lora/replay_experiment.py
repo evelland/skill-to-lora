@@ -211,6 +211,7 @@ def prepare_replay(source_job: str | Path, out: str | Path, *, mode: str,
             "phases": list(PHASES if mode == "teacher_and_verifier"
                            else PHASES[1:]),
             "completed_phases": [],
+            "completed_output_hashes": {},
             "training_approved": False,
             "source_and_prompts_frozen": True,
         }
@@ -235,6 +236,16 @@ def _inspect(root: Path):
         if not path.is_file() or path.is_symlink() or _hash(path) != expected:
             raise ValueError(f"Frozen replay input was changed: {name}")
     _check_models(config)
+    for completed_phase in manifest["completed_phases"]:
+        output = {
+            "demonstrations":"demonstrations.jsonl",
+            "verification":"checked.jsonl",
+            "pair_review":"pairs_checked.jsonl",
+            "screen":"screened.jsonl",
+        }[completed_phase]
+        if (manifest.get("completed_output_hashes", {}).get(completed_phase)
+                != _hash(root / output)):
+            raise ValueError("Completed replay output changed: " + completed_phase)
     scenarios, pairs = _check_scenario_snapshot(root)
     if len(scenarios) != manifest["scenario_count"] or pairs != manifest["pair_count"]:
         raise ValueError("Frozen scenario count/pair integrity mismatch")
@@ -280,7 +291,8 @@ def inspect_replay(root: str | Path, rates: dict | None = None) -> dict:
 
 
 def run_replay_phase(root: str | Path, phase: str, *,
-                     authorize_billing: bool = False, runner=None) -> dict:
+                     authorize_billing: bool = False,
+                     resume_partial: bool = False, runner=None) -> dict:
     """Run exactly one phase under lock; no hidden chained paid phases."""
     root = Path(root).expanduser()
     if phase not in PHASES:
@@ -311,15 +323,15 @@ def run_replay_phase(root: str | Path, phase: str, *,
                     raise ValueError("Model API credential not set in environment")
                 if before["calls"] >= config["max_api_calls"]:
                     raise ValueError("Replay call budget already exhausted")
-            if (root / output_name).exists() and phase != "demonstrations":
-                # A partial previous phase is intentionally never retried without
-                # a new explicit decision; resume=True inside stage helpers can
-                # skip an existing validated prefix, but requires user intent.
+            partial_exists = (root / output_name).exists()
+            if partial_exists and not resume_partial:
                 raise FileExistsError(
-                    "Partial output already exists. Inspect it and use a fresh experiment "
-                    "or explicitly recover using the standalone Stage 3 tools.")
-            if phase == "demonstrations" and (root / output_name).exists():
-                raise FileExistsError("Demonstrations already exist")
+                    "Partial output exists; inspect it, then rerun explicitly "
+                    "with --resume-partial so completed example records are reused")
+            if resume_partial and (not partial_exists or phase == "screen"):
+                raise ValueError(
+                    "--resume-partial requires an existing paid-stage prefix; "
+                    "the screen artifact is not automatically rewritten")
             executor = run_phase if runner is None else runner
             result = executor(root, phase)
             # Validate only the minimal shape; the stage implementations
@@ -339,6 +351,7 @@ def run_replay_phase(root: str | Path, phase: str, *,
                 if len(rows) != manifest["scenario_count"]:
                     raise ValueError("Incomplete replay phase output")
             manifest["completed_phases"].append(phase)
+            manifest["completed_output_hashes"][phase] = _hash(root / output_name)
             manifest["status"] = ("complete_candidates_not_training_approved"
                                   if phase == "screen" else "in_progress")
             _write_private(root / "replay_manifest.json", manifest)
@@ -375,6 +388,8 @@ def main(argv=None):
     p.add_argument("--root", required=True)
     p.add_argument("--phase", required=True, choices=PHASES)
     p.add_argument("--authorize-billing", action="store_true")
+    p.add_argument("--resume-partial", action="store_true",
+                   help="Explicit paid-stage recovery using validated output prefix")
     args = parser.parse_args(argv)
     if args.command == "prepare":
         result = prepare_replay(
@@ -387,7 +402,8 @@ def main(argv=None):
         result = inspect_replay(args.root, rates=load_rates(args.rates))
     else:
         result = run_replay_phase(args.root, args.phase,
-                                  authorize_billing=args.authorize_billing)
+                                  authorize_billing=args.authorize_billing,
+                                  resume_partial=args.resume_partial)
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 
