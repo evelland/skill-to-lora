@@ -10,7 +10,7 @@ from hashlib import sha256
 from skill2lora import core, stage3_data as d, stage31_data as s
 from skill2lora.cost_model import forecast_replay, validate_rate_card
 from skill2lora.replay_experiment import (
-    inspect_replay, prepare_replay, run_replay_phase)
+    inspect_replay, plan_replay, prepare_replay, run_replay_phase)
 
 
 SKILL = Path(__file__).resolve().parents[1] / "skills" / "patch-review" / "SKILL.md"
@@ -162,6 +162,43 @@ class CostAndReplayTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"4 through"):
                 prepare_replay(source,Path(tmp)/"too-small",mode="verifier_only",
                     judge_provider="openai",judge_model="new-judge",sample_size=2)
+
+    def test_budget_planner_preview_and_small_replay_no_pair_phase(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source=completed_source(tmp)
+            source_hash=_sha(source/"scenarios.jsonl")
+            preview=plan_replay(source,mode="verifier_only",call_budget=1)
+            self.assertEqual(preview["projected_paid_calls"],1)
+            self.assertFalse(preview["selected_pair_tags"])
+            self.assertEqual(preview["source_scenarios_sha256"],source_hash)
+            self.assertFalse((Path(tmp)/"replay").exists())
+            out=Path(tmp)/"replay"
+            ready=prepare_replay(source,out,mode="verifier_only",
+                judge_provider="openai",judge_model="new-judge",
+                call_budget=1)
+            self.assertEqual(ready["scenario_count"],1)
+            self.assertEqual(ready["pair_count"],0)
+            self.assertEqual(ready["forecast"]["projected_paid_calls"],1)
+            self.assertEqual(ready["forecast"]["missing_estimate_components"],[])
+            manifest=json.loads((out/"replay_manifest.json").read_text())
+            self.assertEqual(manifest["phases"],["verification","screen"])
+            self.assertEqual(manifest["selection"]["planner"]["projected_paid_calls"],1)
+            self.assertEqual(inspect_replay(out)["next_phase"],"verification")
+            self.assertEqual(_sha(source/"scenarios.jsonl"),source_hash)
+            with self.assertRaisesRegex(ValueError,"OR call_budget"):
+                prepare_replay(source,Path(tmp)/"invalid",mode="verifier_only",
+                    judge_provider="openai",judge_model="new-judge",
+                    sample_size=6,call_budget=7)
+
+    def test_previous_screen_hint_tampering_cannot_change_frozen_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source=completed_source(tmp)
+            baseline=plan_replay(source,mode="verifier_only",sample_size=6)
+            (source/"screened.jsonl").write_text(
+                '{not valid JSONL}\n',encoding="utf8")
+            report=plan_replay(source,mode="verifier_only",sample_size=6)
+            self.assertEqual(report["selected_ids"],baseline["selected_ids"])
+            self.assertFalse(report["screen_hints_matched_source"])
 
     def test_full_mode_makes_new_teacher_and_verifier_work(self):
         with tempfile.TemporaryDirectory() as tmp:
