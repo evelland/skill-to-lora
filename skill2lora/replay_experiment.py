@@ -414,9 +414,24 @@ def run_replay_phase(root: str | Path, phase: str, *,
                         for r in screened):
                     raise ValueError("Malformed screened replay output")
             elif phase == "pair_review":
-                pairs = core.rows_from(root / "pairs_checked.jsonl", require_response=False)
-                if len(pairs) != manifest["pair_count"]:
-                    raise ValueError("Incomplete replay pair judgments")
+                # Pair reviews are metadata, not training examples: they have
+                # a tag and verdict, but intentionally have no prompt/response.
+                pairs = stage31_data._read_metadata_jsonl(
+                    root / "pairs_checked.jsonl")
+                checked = core.rows_from(root / "checked.jsonl")
+                expected_tags = {r["pair_tag"] for r in checked
+                                 if r.get("pair_tag")}
+                actual_tags = [r.get("tag") for r in pairs]
+                checked_sha = _hash(root / "checked.jsonl")
+                if (len(pairs) != manifest["pair_count"]
+                        or len(actual_tags) != len(set(actual_tags))
+                        or set(actual_tags) != expected_tags
+                        or any(type(r.get("passed")) is not bool
+                               or r.get("source_sha256") != checked_sha
+                               for r in pairs)):
+                    raise ValueError(
+                        "Replay pair reviews have missing/duplicate tags, "
+                        "invalid verdicts or incorrect checked-data provenance")
             else:
                 rows = core.rows_from(root / output_name)
                 if len(rows) != manifest["scenario_count"]:
