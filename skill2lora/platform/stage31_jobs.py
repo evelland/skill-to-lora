@@ -532,13 +532,10 @@ class Stage31Jobs:
             actual = sha256(path.read_bytes()).hexdigest()
             if actual != expected:
                 raise Stage31Error("Approval hash mismatch; reload and review the artifact")
-            if self._runner is None and not self._credentials.get(job_id):
-                # The original browser keys do not survive a server restart.
-                # Require an explicit resume/reauthorization before paid work.
-                required = {job["config"][role + "_provider"]
-                            for role in ("analysis", "scenario", "teacher", "judge")}
-                if any(not os.environ.get(PROVIDER_ENV_KEYS[p]) for p in required):
-                    raise Stage31Error("Reauthorize billing using Resume before approving")
+            # A restored job has no in-memory billing authorization, even if
+            # credentials are available as server environment variables.
+            if job_id not in self._credentials:
+                raise Stage31Error("Reauthorize billing using Resume before approving")
             job["approvals"][phase] = {"sha256": actual,
                                         "at": datetime.now(timezone.utc).isoformat()}
             self._write_private(job["root"] / "approvals.json", job["approvals"])
