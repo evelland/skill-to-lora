@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from .contracts import SpecError, SpecRequest, describe, preview
+from .generation import JOB_MANAGER, JobError
 
 MAX_BODY_BYTES = 180_000
 WEB_ROOT = Path(__file__).resolve().parents[2] / "apps" / "web"
@@ -41,11 +42,22 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(page)
+        elif self.path.startswith("/v1/generation-jobs/"):
+            bits = self.path.split("/")
+            try:
+                if len(bits) == 4 and bits[3]:
+                    self._json(200, JOB_MANAGER.status(bits[3]))
+                elif len(bits) == 5 and bits[4] == "candidates":
+                    self._json(200, JOB_MANAGER.candidates(bits[3]))
+                else:
+                    self._json(404, {"error": "not_found"})
+            except JobError as error:
+                self._json(404, {"error": "job_not_found_or_not_ready", "detail": str(error)})
         else:
             self._json(404, {"error": "not_found"})
 
     def do_POST(self):
-        if self.path not in ("/v1/specs/inspect", "/v1/compilations/preview"):
+        if self.path not in ("/v1/specs/inspect", "/v1/compilations/preview", "/v1/generation-jobs"):
             self._json(404, {"error": "not_found"})
             return
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
@@ -63,6 +75,9 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise SpecError("expected a JSON object")
+            if self.path == "/v1/generation-jobs":
+                self._json(202, JOB_MANAGER.submit(body))
+                return
             request = SpecRequest(source=body.get("source", ""),
                                   kind=body.get("kind", "skill"),
                                   method=body.get("method", "auto"))

@@ -4,7 +4,7 @@
 
 Skill-to-LoRA is a senior-design research platform for compiling a human-readable description of an agent's desired behavior into tested examples and, when justified by evidence, a smaller specialist model. The intended experience is: **describe → demonstrate → verify → specialize → evaluate → deliver**.
 
-> **Project status:** The original, working synthetic inbox-triage LoRA demo is preserved. A new **local, no-model-call website/API/CLI preview** is available. Stage 2–3.1 teacher-generation and 3B fine-tuning research was developed in a separate local working copy and **is not in this GitHub repository yet**. Weight-space programming, hosted jobs, and end-user delivery are proposed workstreams, not implemented features.
+> **Project status:** The original, working synthetic inbox-triage LoRA demo is preserved. A local website/API/CLI preview and **bounded local teacher-generation job bridge** are available. Stage 2–3.1 teacher-generation and 3B fine-tuning research was developed in a separate local working copy and **is not in this GitHub repository yet**. Weight-space programming, hosted jobs, and end-user delivery are proposed workstreams, not implemented features.
 
 ## Explore the platform locally
 
@@ -70,3 +70,7 @@ The full unattended runner remains `bash scripts/demo.sh` (macOS users may launc
 ## Research criterion
 
 **A specialist is only useful when it competes with good baselines on independent tasks.** Compare full-skill prompting, compact prompting/scripts, untuned small models, LoRA, and experimental weight edits where available. Measure actual task outcomes, error/regression rate, cost/latency (including amortized training cost) and transfer to unseen cases. Teacher-produced labels are **candidates**, not truth; human review or independently justified validation is required. Negative results count.
+
+## Local website → teacher demonstrations
+
+Start `python -m skill2lora.platform.cli serve` after `pip install -e .`, then import a skill and `examples/inbox-triage-prompts.jsonl` in the `skill` tab. The `generate` action invokes the existing `core.distill` code on your own machine, polls the job, and opens unverified candidates in `data`. The hosted Vercel frontend does **not** run generation. See [docs/GENERATION_INTEGRATION.md](docs/GENERATION_INTEGRATION.md).

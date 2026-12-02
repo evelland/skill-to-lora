@@ -49,6 +49,20 @@
           </select>
           <button class="button button-primary" id="submit" type="button">Preview compilation plan <span aria-hidden="true">↵</span></button>
         </div>
+        <div class="generation-panel" id="generation-panel">
+          <div class="card-bar"><span class="panel-label">$ generate</span><span class="tiny-meta" id="worker-state">checking worker</span></div>
+          <div class="generation-controls">
+            <button class="button button-outline" id="choose-prompts" type="button">↑ prompts.jsonl</button>
+            <input id="prompts-file" type="file" accept=".jsonl,.txt,application/x-ndjson,text/plain" hidden>
+            <span class="tiny-meta" id="prompts-count">0 prompts</span>
+            <label class="sr-only" for="teacher-model">Teacher model</label>
+            <input id="teacher-model" type="text" spellcheck="false" value="Qwen/Qwen2.5-0.5B-Instruct" aria-label="Teacher model ID">
+            <label class="sr-only" for="teacher-device">Device</label>
+            <select id="teacher-device" aria-label="Generation device"><option>auto</option><option>mps</option><option>cuda</option><option>cpu</option></select>
+            <button class="button button-primary" id="start-generation" type="button" disabled>generate ↵</button>
+          </div>
+          <div class="generation-footer"><span class="tiny-meta" id="generation-status" role="status" aria-live="polite">Requires local Python worker; Vercel hosts the static UI.</span><button class="button button-text" id="download-raw" type="button" disabled>↓ unverified.jsonl</button></div>
+        </div>
         <div role="alert" id="input-error" class="form-error" hidden></div>
         <div class="results-card" id="plan-area" hidden>
           <div class="card-bar"><span class="panel-label">$ plan</span><span class="state-pill">DRY RUN</span></div>
@@ -92,13 +106,13 @@
         <div class="section-row"><h1 id="pipeline-title">pipeline/</h1><span class="corner-meta">RUN / 03</span></div>
         <div class="pipeline-list" role="table" aria-label="Planned pipeline stages">
           <div class="pipeline-line" role="row"><span>00</span><strong>parse skill</strong><span>local preview</span><span class="pipeline-status">available</span></div>
-          <div class="pipeline-line" role="row"><span>01</span><strong>generate examples</strong><span>teacher + counterfactuals</span><span class="pipeline-status">not connected</span></div>
+          <div class="pipeline-line" role="row"><span>01</span><strong>generate examples</strong><span>local teacher distill; Stage 3.1 pending</span><span class="pipeline-status">localhost only</span></div>
           <div class="pipeline-line" role="row"><span>02</span><strong>verify data</strong><span>review JSONL in data tab</span><span class="pipeline-status">import only</span></div>
           <div class="pipeline-line" role="row"><span>03</span><strong>train adapter</strong><span>LoRA / PEFT</span><span class="pipeline-status">not connected</span></div>
           <div class="pipeline-line" role="row"><span>04</span><strong>evaluate</strong><span>baseline / adapter</span><span class="pipeline-status">not connected</span></div>
           <div class="pipeline-line" role="row"><span>05</span><strong>package</strong><span>artifact + manifest</span><span class="pipeline-status">not connected</span></div>
         </div>
-        <div class="terminal-output"><span class="prompt-symbol">$</span> backend status <span class="terminal-muted">// local preview only</span></div>
+        <div class="terminal-output"><span class="prompt-symbol">$</span> backend status <span class="terminal-muted">// worker: local; hosted jobs require authentication</span></div>
       </section>
     </main>
     <footer><span>skill-to-lora</span><span>local / static preview</span></footer>

@@ -1,0 +1,3 @@
+{"id":"triage-001","prompt":"Route this message: We noticed a suspicious login from an unknown device and cannot secure the account. Return only queue, priority, and needs_human as JSON."}
+{"id":"triage-002","prompt":"Route this message: Can you send me a copy of the invoice from last month? Return only queue, priority, and needs_human as JSON."}
+{"id":"triage-003","prompt":"Route this message: Our customer checkout page is down in production and orders are failing. Return only queue, priority, and needs_human as JSON."}
