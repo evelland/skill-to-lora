@@ -239,8 +239,7 @@ class Stage31Jobs:
             # Do not modify job state or add keys until all preconditions pass.
             phases_to_run = None
             finished_phase = None
-            if not job["status"].startswith("awaiting_"):
-                next_index = len(job["completed_phases"])
+same
                 if next_index >= len(PHASES):
                     raise Stage31Error("No unfinished phase to resume")
                 next_phase = PHASES[next_index]
@@ -249,11 +248,22 @@ class Stage31Jobs:
                                      "scenarios" if next_index >= 3 else None)
                 if required_approval and required_approval not in job["approvals"]:
                     raise Stage31Error(f"Missing {required_approval} approval for recovery")
-                if next_phase in ("plan", "dimensions"):
-                    candidate = job["root"] / ARTIFACTS[next_phase]
+                if next_phase in ("plan", "dimensions", "screen"):
+                    candidate = (job["root"] / ARTIFACTS[next_phase] if
+                                 next_phase in ARTIFACTS else job["root"] / "screened.jsonl")
                     if candidate.exists():
                         try:
                             self._validate_outputs(job, next_phase)
+                            if next_phase == "screen":
+                                audit = job["root"] / "audit.json"
+                                if audit.exists():
+                                    if not isinstance(json.loads(audit.read_text()), dict):
+                                        raise ValueError("Malformed audit artifact")
+                                else:
+                                    from skill2lora import stage31_data
+                                    stage31_data.audit(job["root"] / "screened.jsonl",
+                                                       job["root"] / "dimensions.json",
+                                                       out=audit)
                         except (OSError, ValueError, KeyError, TypeError):
                             raise Stage31Error(
                                 f"Existing invalid {next_phase} artifact needs manual review")
@@ -265,8 +275,11 @@ class Stage31Jobs:
             job["error"] = None
             if finished_phase is not None:
                 job["completed_phases"].append(finished_phase)
-                job.update(status=f"awaiting_{finished_phase}_approval",
+                job.update(status=("completed" if finished_phase == "screen"
+                                   else f"awaiting_{finished_phase}_approval"),
                            phase=finished_phase)
+                if finished_phase == "screen":
+                    self._credentials.pop(job_id, None)
             elif phases_to_run is not None:
                 job.update(status="queued", phase=phases_to_run[0],
                            cancel_requested=False)
