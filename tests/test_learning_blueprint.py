@@ -138,6 +138,24 @@ class LearningBlueprintTests(unittest.TestCase):
             self.assertEqual(result["dimensions_sha256"],core.sha256_file(dim_path))
             self.assertEqual(len(result["requirements"]),4)
             self.assertEqual(result["coverage"]["candidate_count"],0)
+            from skill2lora.capability_router import blank_proposal, compile_assessment
+            proposal=blank_proposal(plan)
+            for entry in proposal["capabilities"]:
+                entry["supervision_unit"]="single_turn_text"
+                entry["rationale"]="Only text response required"
+            assessment=compile_assessment(
+                plan,proposal,plan_sha256=core.sha256_file(plan_path))
+            # A forged stored routing result never becomes an authorization.
+            assessment["routing"]["training_eligible"]=True
+            assessment_path=Path(root)/"capabilities.json"
+            assessment_path.write_text(json.dumps(assessment))
+            with_assessment=from_files(
+                skill,plan_path,dim_path,assessment_path=assessment_path)
+            self.assertEqual(with_assessment["skill_runtime_fit"],
+                             "candidate_text_only")
+            self.assertFalse(
+                with_assessment["capability_routing"]["training_eligible"])
+            self.assertEqual(result["skill_runtime_fit"],"not_assessed")
             # A tampered artifact cannot be promoted into a learning blueprint.
             plan["skill_sha256"]="tampered"
             plan_path.write_text(json.dumps(plan))
