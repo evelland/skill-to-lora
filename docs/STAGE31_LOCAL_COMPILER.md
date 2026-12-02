@@ -25,7 +25,8 @@ and imports unapproved candidates into the browser's human data-review queue.
 
 **Only the plan/dimensions/scenario approvals advance paid phases.**
 No silent model retries are issued for malformed dimensions or failed hard
-validation. Prior jobs and keys are in memory, not persisted across restarts.
+validation. Run artifacts and job manifests are persisted locally; API keys
+remain memory-only and are never saved. Recovery is manual, never automatic.
 
 ## Getting started
 
@@ -119,10 +120,11 @@ directly into the training dataset.
 ### API keys and security
 
 The single-user browser sends supplied keys to the local server only at job
-creation; it never stores them in localStorage/sessionStorage and clears the
+creation or explicit recovery; it never stores them in localStorage/sessionStorage and clears the
 input fields after successful submission. The server holds credentials in
 memory and only passes keys for selected providers into the subprocess
-environment. Credentials are removed on completion, cancellation or error.
+environment. Credentials are removed on completion, cancellation or error and must be
+supplied again after a local server restart.
 Keys are excluded from configs, artifacts, logs, CLI arguments and API responses.
 
 This is **not** a secure hosted key vault or a multi-user service. The
@@ -146,9 +148,10 @@ before scaling.
 
 ## Not yet implemented
 
-Persistent/resumable bulk jobs, large-batch generation, dollar-denominated
-provider budgets, quantitative judge calibration, automated LoRA training,
-and 1,000–3,000 example production remain separate workstreams.
+Large-batch production orchestration, dollar-denominated provider budgets,
+quantitative judge calibration, automated LoRA training, and 1,000–3,000
+example production remain separate workstreams. This branch has **local
+single-worker checkpoint recovery**, not a hosted durable job queue.
 
 ## Why a scenario might still return invalid JSON
 
@@ -160,7 +163,7 @@ completion is less likely to exceed its JSON/token budget.
 
 DeepSeek's structured output mode can still occasionally return malformed or
 truncated JSON. The adapter preserves usage and saves the raw rejected text
-as `scenarios.invalid-<sha>.txt` in that job's private temporary directory.
+as `scenarios.invalid-<sha>.txt` in the job's private local run directory.
 The error now reports whether parsing failed near the end and the provider's
 reported output token consumption against the configured cap.
 
@@ -181,8 +184,55 @@ mid-object, test the same scenario generation with a stronger provider.
 Neither condition is proof of a provider bug; the original response is needed
 to diagnose it. No paid retries or inferred JSON repairs are automatic. A structurally valid response containing zero usable or unique scenarios also stops after one call, rather than silently making two additional provider requests.
 
-Existing scenario batches that finished before the malformed completion are
-written to `scenarios.jsonl`, but a failed job on this experimental branch
-still cannot resume from the browser after restart. Persistent, resumable
-scenario production is the next infrastructure milestone; do not expand the
-per-error recovery machinery.
+Existing accepted scenario batches are written to `scenarios.jsonl`.
+A failed or interrupted job **does not automatically resume**. With the same
+job ID, a local user can reconnect, inspect the saved accepted count, and
+explicitly authorize continued paid work.
+
+## Recovering a saved local Stage 3.1 job
+
+Development-branch jobs are stored under
+`~/.skill2lora/stage31-jobs/<job_id>/` (override the root with
+`SKILL2LORA_STAGE31_RUNS_DIR`). The folder and manifest are private to the
+local OS user; source text, candidate data and diagnostic files are saved there,
+but **API keys are not**. The original run's source hash, model configuration,
+approved artifact hashes and cumulative API usage remain fixed on resume.
+
+1. Restart the localhost server and use **Reconnect** with the original
+   32-character job ID.
+2. Review the last failure, saved scenarios, diagnostics and remaining budget.
+   If a previous worker is still active, allow it to finish or terminate it
+   before resuming. Workers also hold a nonblocking per-run process lock to
+   prevent overlapping billable requests.
+3. Re-enter relevant credentials (or use server environment credentials), check
+   the billing consent box, and explicitly click **Resume**. The server
+   revalidates source/configuration/approvals and preserves `calls.json`;
+   usage caps cannot be reset or increased by resuming.
+4. Continue from the prior unfinished phase. Scenario generation and subsequent
+   candidate labeling/verification use their existing append/resume paths,
+   so earlier accepted rows are not regenerated. Re-enter human approvals
+   after a crash only when the original digest-bound review gate is awaiting
+   approval; no gate is automatically approved.
+
+An unchanged, already-written valid plan or dimensions artifact can be recovered
+without another teacher call. A fully written screen artifact can be recovered
+without overwriting it. **Invalid plan/dimension drafts, malformed call ledgers,
+changed approvals, missing source, exceeded budgets, and corrupted artifacts
+fail closed** rather than silently attempting a paid repair.
+
+Limitations: this does not migrate runs from the previous `/tmp/skill2lora-stage31-*`
+implementation, and is not a secure hosted multi-user job queue. Do not run
+multiple localhost server instances against the same store. Persisted job
+folders are intentionally retained after server shutdown; delete old
+sensitive runs manually when no longer needed.
+
+### Offline tests
+
+```bash
+python -m unittest discover -s tests -v
+node --check apps/web/app.js
+```
+
+The durability tests simulate a restart after seven accepted scenarios and
+ensure renewed consent, unchanged budgets, source hashes and approval digests
+are required before continuing. All provider-model calls are mocked.
