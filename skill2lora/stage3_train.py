@@ -15,6 +15,7 @@ from pathlib import Path
 from . import core
 from . import stage3_data as data
 from .stage3_teacher import JUDGE_SCHEMA
+from .quality import grade_judge_response
 
 MODEL_3B = 'Qwen/Qwen2.5-3B-Instruct'
 
@@ -204,12 +205,13 @@ def score_eval(input_path: str | Path, skill: str | Path, plan_path: str | Path,
                 prompt = 'Task:\n' + row['prompt'] + '\n\nCandidate answer:\n' + row[arm]['response']
                 verdict = judge.ask(instructions=policy, user=prompt,
                                     schema=JUDGE_SCHEMA, schema_name='skill_evaluation')
-                passed = (verdict.get('passes') is True and
-                          verdict.get('critical_violation') is False and
-                          not verdict.get('violations'))
+                grade = grade_judge_response(verdict)
                 scored = {'id': row['id'] + ':' + arm, 'prompt': row['prompt'], 'arm': arm,
                           'evaluation_sha256': core.sha256_file(input_path),
-                          'passed': passed, 'critical_violation': verdict.get('critical_violation'),
+                          'passed': grade['passed'],
+                          'verifier_disposition': grade['disposition'],
+                          'diagnostic_findings': grade['diagnostic_findings'],
+                          'critical_violation': verdict.get('critical_violation'),
                           'violations': verdict.get('violations', []),
                           'rationale': verdict.get('rationale', ''),
                           'judge_model': judge.model}
