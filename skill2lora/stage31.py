@@ -25,6 +25,7 @@ def main():
     q.add_argument('--effort',default='medium',choices=('low','medium','high','xhigh'))
     q.add_argument('--count',type=int,default=50)
     q.add_argument('--per-batch',type=int,default=4)
+    q.add_argument('--assessment',help='Optional source-grounded capability preflight JSON')
     q.add_argument('--resume',action='store_true')
     q=basic('recover-rejected')
     q.add_argument('--diagnostic',required=True)
@@ -48,7 +49,8 @@ def main():
     elif a.command=='propose':
         result=d.propose(a.skill,a.plan,a.dimensions,a.out,
                          OpenAITeacher(a.model,a.effort),count=a.count,
-                         per_batch=a.per_batch,resume=a.resume)
+                         per_batch=a.per_batch,resume=a.resume,
+                         assessment_path=a.assessment)
     elif a.command=='recover-rejected':
         result=d.recover_rejected_natural_case(
             a.skill,a.plan,a.dimensions,a.out,a.diagnostic,
