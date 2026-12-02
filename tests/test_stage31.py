@@ -347,6 +347,55 @@ class Stage31Tests(unittest.TestCase):
             report = json.loads(files[0].read_text())
             self.assertIn('one shared template', report['rejection_reasons'][0]['reason'])
 
+    def test_empty_state_facts_are_annotation_warning_not_rejected_generation(self):
+        """A schema-valid empty array must not cost a second model call."""
+        class NoAnnotatedFacts(Stub):
+            def ask(self, **kwargs):
+                result = super().ask(**kwargs)
+                if kwargs['schema_name'] == 'skill_natural_cases':
+                    for case in result['cases']:
+                        case['state_facts'] = []
+                return result
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plan, dims = self.setup_run(tmp)
+            teacher = NoAnnotatedFacts()
+            scenarios = Path(tmp) / 'scenarios.jsonl'
+            only_composition = dict.fromkeys(d.BUCKETS, 0)
+            only_composition['composition'] = 1
+            with patch.object(d, 'quota', return_value=only_composition):
+                output = d.propose(SKILL, plan, dims, scenarios, teacher,
+                                   count=20, per_batch=1)
+            self.assertEqual(output['count'], 1)
+            self.assertEqual(teacher.n, 1)
+            saved = core.rows_from(scenarios, False)[0]
+            self.assertEqual(saved['state_facts'], [])
+            self.assertEqual(saved['annotation_warnings'], ['missing_supporting_state_facts'])
+            demonstrated = Path(tmp) / 'demonstrated.jsonl'
+            old.demonstrate(SKILL, plan, scenarios, demonstrated, Stub())
+            checked = Path(tmp) / 'checked.jsonl'
+            old.verify(SKILL, plan, demonstrated, checked, Stub('other-model'))
+            screened = Path(tmp) / 'screened.jsonl'
+            result = d.screen_checked(SKILL, plan, dims, checked, screened)
+            self.assertEqual(result['human_approved'], 0)
+            case = core.rows_from(screened)[0]
+            self.assertIn('missing_supporting_state_facts', case['quality_screen']['warnings'])
+            self.assertFalse(case['human_review']['approved'])
+            report = d.audit(screened, dims)
+            self.assertEqual(report['warnings']['missing_supporting_state_facts'], 1)
+
+    def test_absent_or_malformed_state_facts_remain_hard_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan, dim = self.setup_run(tmp)
+            dims, p = d._load_dimensions(dim, SKILL, plan)
+            case = Stub().ask(
+                instructions='', user='Produce exactly 1 genuinely distinct normal user tasks. ',
+                schema={}, schema_name='skill_natural_cases')['cases'][0]
+            for malformed in (None, [''], ['supported', 10]):
+                case['state_facts'] = malformed
+                with self.assertRaisesRegex(ValueError, 'supporting state facts'):
+                    d._check_case(case, dims, p, 'normal')
+
     def test_twenty_case_scenario_pilot_single_task_responses(self):
         """Single natural-task JSON outputs plus one pair per counterfactual."""
         class CountCalls(Stub):
