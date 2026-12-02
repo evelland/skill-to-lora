@@ -16,7 +16,7 @@ The platform must humanize the interface without hiding uncertainty, API costs, 
          └──────────┬────────────┘
                     │ shared SpecRequest / SkillSpec
          ┌──────────▼────────────┐
-         │ orchestration         │  ← local in-memory jobs; durability planned
+         │ orchestration         │  ← local disk jobs + gated manual recovery
          └──────────┬────────────┘
                     │
          ┌──────────▼────────────┐
@@ -58,7 +58,7 @@ Skill source text, external prompts and tool outputs are untrusted. A teacher's 
 1. `skill2lora/core.py` and `fixture.py`: original synthetic data, LoRA training and three-arm exact-JSON evaluation.
 2. Draft PR #5: imports authentic Stage 2–3.1 research sources, test fixtures, CLI entrypoints and provenance checks.
 3. Draft PR #6 (stacked on #5): localhost Stage 3.1 compilation worker, three review/approval gates, provider-neutral model calls, token/call controls, diagnostics and unapproved candidate handoff. This is not the legacy `core.distill` endpoint.
-4. **Not implemented:** authenticated hosted processing, durable/resumable batch orchestration, automated arbitrary-skill ground truth, independent held-out validation for arbitrary agents, finished weight-patch methods, or specialist delivery.
+4. **Not implemented:** authenticated hosted processing or a multi-user durable job queue, automated arbitrary-skill ground truth, independent held-out validation for arbitrary agents, finished weight-patch methods, or specialist delivery.
 
 ### Compiler validity boundaries
 
