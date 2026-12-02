@@ -1,42 +1,107 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Skill-to-LoRA | Agent specialization</title>
-<style>
-:root{font-family:system-ui,-apple-system,BlinkMacSystemFont,sans-serif;color:#172133;background:#f6f8fa}
-*{box-sizing:border-box}body{margin:0}main{max-width:880px;margin:4rem auto;padding:0 1.25rem}
-h1{font-size:clamp(2rem,4vw,3.15rem);line-height:1.1;letter-spacing:-.04em;margin:.6rem 0}
-p{line-height:1.6}article{background:#fff;border:1px solid #e0e5ec;border-radius:16px;padding:1.8rem;box-shadow:0 10px 30px #1422380b}
-label{display:block;font-weight:600;margin:1.1rem 0 .4rem}textarea,select,input[type=file]{width:100%;padding:.85rem;border-radius:8px;border:1px solid #bbc6d4;background:white;font:inherit}
-textarea{min-height:210px;resize:vertical}button{background:#172a4a;border:0;border-radius:8px;padding:.85rem 1.25rem;color:white;font:inherit;cursor:pointer;margin:1.2rem 0}
-button:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #5283d8}pre{background:#0d1b30;color:#eaf0f9;border-radius:9px;padding:1.2rem;white-space:pre-wrap;overflow-wrap:anywhere;min-height:65px}
-.secondary{color:#526274;font-size:.91rem}small{font-size:.85rem}.eyebrow{letter-spacing:.16em;font-size:.75rem;font-weight:650;color:#526274}
-</style></head>
-<body><main><span class="eyebrow">SENIOR DESIGN · PLATFORM PREVIEW</span>
-<h1>Specialize an agent without becoming an ML engineer.</h1>
-<p>Start with a <code>SKILL.md</code> or a description of your agent harness. This local preview inspects your input and outlines the steps needed to create a specialist.</p>
-<article>
-<label for="kind">Input type</label><select id="kind"><option value="skill">SKILL.md</option><option value="harness">Harness description</option></select>
-<label for="file">Load a file from your computer (optional)</label><input id="file" type="file" accept=".md,.txt,text/markdown,text/plain">
-<label for="source">Describe the desired behavior</label><textarea id="source" placeholder="# Code review assistant&#10;Review patches for evidenced regressions without executing code."></textarea>
-<label for="method">Specialization route</label><select id="method"><option value="auto">Choose after comparing baselines</option><option value="prompt">Prompt only</option><option value="lora">LoRA (experimental)</option><option value="weightspace">Weight-space research (not implemented)</option></select>
-<button id="submit" type="button">Preview compilation plan</button>
-<p class="secondary"><small>Local-only preview. Nothing is trained, uploaded to a cloud model, or executed. Do not expose this unauthenticated demo to the internet.</small></p>
-<h2>Compilation preview</h2><pre id="result" aria-live="polite">No plan generated yet.</pre>
-</article></main>
-<script>
-const source=document.getElementById('source');
-document.getElementById('file').addEventListener('change', async e => {
-  const file=e.target.files[0];if(!file)return;
-  source.value=await file.text();
-});
-document.getElementById('submit').addEventListener('click',async()=>{
- const result=document.getElementById('result');result.textContent='Inspecting…';
- try{
-  const reply=await fetch('/v1/compilations/preview',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({source:source.value,kind:document.getElementById('kind').value,method:document.getElementById('method').value})});
-  result.textContent=JSON.stringify(await reply.json(),null,2);
- }catch(error){result.textContent='Preview failed: '+String(error)}
-});
-</script></body></html>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#080808">
+  <meta name="description" content="Skill-to-LoRA workbench">
+  <title>skill-to-lora / skill</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <a class="wordmark" href="#define"><span class="cursor-icon" aria-hidden="true">&gt;_</span> skill-to-lora<span class="version">/ dev</span></a>
+      <a class="source-link" href="https://github.com/evelland/skill-to-lora" target="_blank" rel="noreferrer noopener">github ↗</a>
+    </header>
+    <nav class="tabbar" aria-label="Workbench">
+      <a class="nav-link active" data-tab="define" href="#define" aria-current="page"><span class="tab-index">01</span> skill</a>
+      <a class="nav-link" data-tab="review" href="#review"><span class="tab-index">02</span> data</a>
+      <a class="nav-link" data-tab="pipeline" href="#pipeline"><span class="tab-index">03</span> pipeline</a>
+    </nav>
+    <main>
+      <section class="page-section" id="page-define" aria-labelledby="define-title">
+        <div class="section-row"><h1 id="define-title">skill.md</h1><span class="corner-meta">INPUT / 01</span></div>
+        <div class="workspace-card editor-card">
+          <div class="card-bar"><span class="panel-label"><span class="prompt-symbol" aria-hidden="true">$</span> source</span><span id="char-count" class="tiny-meta">0 / 80,000</span></div>
+          <div class="toolbar">
+            <div class="input-modes" role="group" aria-label="Source type">
+              <button class="mode active" type="button" data-kind="skill" aria-pressed="true">SKILL.md</button>
+              <button class="mode" type="button" data-kind="harness" aria-pressed="false">harness</button>
+            </div>
+            <div class="upload-row"><button class="upload-button" id="choose-file" type="button">↑ import</button><input id="skill-file" type="file" accept=".md,.txt,text/markdown,text/plain" hidden><span id="file-name" class="tiny-meta"></span></div>
+          </div>
+          <label for="source-editor" class="sr-only">Skill source</label>
+          <textarea id="source-editor" spellcheck="false" maxlength="80000" placeholder="---&#10;name: my-skill&#10;---&#10;&#10;# Instructions&#10;..." aria-label="Skill or harness source"></textarea>
+          <div class="editor-footer">
+            <button id="insert-example" type="button" class="text-button">load example</button>
+            <span class="tiny-meta">UTF-8 · markdown</span>
+          </div>
+        </div>
+        <div class="runline">
+          <label class="field-label" for="adaptation-method">method</label>
+          <select id="adaptation-method">
+            <option value="auto">auto</option>
+            <option value="prompt">prompt</option>
+            <option value="lora">lora</option>
+            <option value="weightspace">weightspace (experimental)</option>
+          </select>
+          <button class="button button-primary" id="submit" type="button">Preview compilation plan <span aria-hidden="true">↵</span></button>
+        </div>
+        <div role="alert" id="input-error" class="form-error" hidden></div>
+        <div class="results-card" id="plan-area" hidden>
+          <div class="card-bar"><span class="panel-label">$ plan</span><span class="state-pill">DRY RUN</span></div>
+          <div id="plan-summary"></div>
+          <div class="action-line"><button id="download-plan" type="button" class="button button-outline">↓ plan.json</button><button type="button" data-go="review" class="button button-text">data →</button></div>
+        </div>
+      </section>
+
+      <section class="page-section" id="page-review" aria-labelledby="review-title" hidden>
+        <div class="section-row"><h1 id="review-title">data/</h1><span class="corner-meta">REVIEW / 02</span></div>
+        <div class="review-intro">
+          <span class="subtle-code">checked.jsonl / screened.jsonl</span>
+          <button id="choose-candidates" type="button" class="button button-outline">↑ import JSONL</button>
+          <input id="candidates-file" type="file" accept=".jsonl,.txt,application/x-ndjson,text/plain" hidden>
+        </div>
+        <div role="alert" id="review-error" class="form-error" hidden></div>
+        <div id="review-empty" class="empty-panel"><span class="prompt-symbol" aria-hidden="true">$</span> no records loaded<span class="blinking" aria-hidden="true">_</span></div>
+        <div id="review-workspace" hidden>
+          <div class="review-stats">
+            <div><span class="stat-label">TOTAL</span><strong id="stat-total">0</strong></div>
+            <div><span class="stat-label">REVIEWED</span><strong id="stat-reviewed">0</strong></div>
+            <div><span class="stat-label">APPROVED</span><strong id="stat-approved">0</strong></div>
+            <div><span class="stat-label">FLAGGED</span><strong id="stat-flagged">0</strong></div>
+          </div>
+          <div class="review-grid">
+            <div class="review-queue"><div class="card-bar"><span class="panel-label">$ queue</span><span id="review-queue-count" class="tiny-meta"></span></div><div id="candidate-list"></div></div>
+            <article class="review-detail">
+              <div class="card-bar"><span class="panel-label">$ example <span id="candidate-position"></span></span><span id="candidate-verifier" class="state-pill"></span></div>
+              <div class="detail-block"><span class="field-label">prompt</span><pre id="candidate-prompt" class="data-pre"></pre></div>
+              <div class="detail-block"><span class="field-label">response</span><pre id="candidate-response" class="data-pre"></pre></div>
+              <div class="detail-block"><span class="field-label">checks</span><p id="candidate-findings" class="verifier-note"></p></div>
+              <div class="detail-block"><label class="field-label" for="review-note">review note</label><textarea id="review-note" rows="3" placeholder="Reason for approval or rejection (16+ characters)"></textarea></div>
+              <div class="decision-row"><button id="reject-candidate" type="button" class="button button-outline">reject</button><button id="approve-candidate" type="button" class="button button-primary">approve ↵</button></div>
+            </article>
+          </div>
+          <div class="export-panel"><span class="tiny-meta">Complete all reviews to export</span><button id="download-reviewed" type="button" class="button button-primary" disabled>↓ export review.jsonl</button></div>
+        </div>
+      </section>
+
+      <section class="page-section" id="page-pipeline" aria-labelledby="pipeline-title" hidden>
+        <div class="section-row"><h1 id="pipeline-title">pipeline/</h1><span class="corner-meta">RUN / 03</span></div>
+        <div class="pipeline-list" role="table" aria-label="Planned pipeline stages">
+          <div class="pipeline-line" role="row"><span>00</span><strong>parse skill</strong><span>local preview</span><span class="pipeline-status">available</span></div>
+          <div class="pipeline-line" role="row"><span>01</span><strong>generate examples</strong><span>teacher + counterfactuals</span><span class="pipeline-status">not connected</span></div>
+          <div class="pipeline-line" role="row"><span>02</span><strong>verify data</strong><span>review JSONL in data tab</span><span class="pipeline-status">import only</span></div>
+          <div class="pipeline-line" role="row"><span>03</span><strong>train adapter</strong><span>LoRA / PEFT</span><span class="pipeline-status">not connected</span></div>
+          <div class="pipeline-line" role="row"><span>04</span><strong>evaluate</strong><span>baseline / adapter</span><span class="pipeline-status">not connected</span></div>
+          <div class="pipeline-line" role="row"><span>05</span><strong>package</strong><span>artifact + manifest</span><span class="pipeline-status">not connected</span></div>
+        </div>
+        <div class="terminal-output"><span class="prompt-symbol">$</span> backend status <span class="terminal-muted">// local preview only</span></div>
+      </section>
+    </main>
+    <footer><span>skill-to-lora</span><span>local / static preview</span></footer>
+  </div>
+</body>
+</html>
