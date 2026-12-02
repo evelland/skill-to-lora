@@ -209,6 +209,28 @@ class Stage3Tests(unittest.TestCase):
             self.assertEqual(len(core.rows_from(approved)),18)
             with self.assertRaises(FileExistsError):d.approve(SKILL, plan, review, approved)
 
+    def test_placeholder_human_signoff_does_not_release_training_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self.setup_plan(tmp)
+            root = Path(tmp)
+            cases = root/'cases.jsonl'
+            d.propose(SKILL,plan,cases,FakeTeacher(),count=12)
+            demos = root/'demos.jsonl'
+            d.demonstrate(SKILL,plan,cases,demos,FakeTeacher())
+            checked = root/'checked.jsonl'
+            d.verify(SKILL,plan,demos,checked,FakeTeacher('independent'))
+            review = root/'review.jsonl'
+            d.review_template(checked,review)
+            rows = core.rows_from(review)
+            for row in rows:
+                row['human_review'] = {
+                    'approved': True, 'note': 'xxxxxxxxxxxxxxxxxxxx'}
+            review.write_text(''.join(d.canonical(row)+'\n' for row in rows))
+            approved = root/'approved.jsonl'
+            with self.assertRaisesRegex(ValueError, 'placeholder'):
+                d.approve(SKILL,plan,review,approved)
+            self.assertFalse(approved.exists())
+
     def test_json_contract_and_verifier_rejection(self):
         with tempfile.TemporaryDirectory() as tmp:
             plan = self.setup_plan(tmp)
