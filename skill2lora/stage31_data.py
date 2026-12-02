@@ -417,6 +417,7 @@ def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, 
     if per_batch not in (1,2,3,4,5,6):raise ValueError('Batch size must be 1–6')
     source=old.read_skill(skill)
     dims_brief=[{k:v for k,v in d.items() if k!='source_quote'} for d in dims['dimensions']]
+    from . import learning_blueprint
     instructions=('Generate realistic standalone requests that a user would naturally submit to an '
        'agent already configured with its skill. The USER REQUEST must not repeat SKILL.md, output '
        'schema, response keys, verdict options, or an evaluation rubric. That policy exists only in '
@@ -431,6 +432,19 @@ def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, 
                 low_coverage=sorted((usage[(d['id'],v['id'])],d['id'],v['id'])
                     for d in dims['dimensions'] for v in d['values'])[:12]
                 coverage_brief='Prefer meaningfully underrepresented dimensions/values: '+old.canonical(low_coverage)+'\n'
+                # Prefer a source-grounded, factorized behavior target rather than
+                # another domain-specific prompt template. The assignment is
+                # advisory: a metadata match cannot prove that a task actually
+                # exercises the skill, and never authorizes automatic acceptance.
+                coverage_focus=learning_blueprint.choose_coverage_focus(
+                    plan,dims,rows,bucket)
+                coverage_brief += ('Requested semantic coverage (teacher-only, '
+                    'not part of the end-user prompt): '+
+                    old.canonical(coverage_focus)+
+                    '\nPrioritize this target when it produces a realistic, '
+                    'self-contained task. Do not invent facts or force a '
+                    'mismatched label; if inapplicable use another realistic '
+                    'scenario and describe only what it actually exercises.\n')
                 rejected=[]
                 if bucket=='counterfactual':
                     if need%2:need-=1
@@ -465,7 +479,11 @@ def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, 
                                 continue
                             common={'counterfactual_changed_dimension':pair['changed_dimension_id'],
                                     'counterfactual_expected_difference':pair['expected_difference'],
-                                    'counterfactual_template_sha256':old.sha_text(pair['template'])}
+                                    'counterfactual_template_sha256':old.sha_text(pair['template']),
+                                    'coverage_focus':coverage_focus,
+                                    'coverage_declared_match':
+                                        learning_blueprint.declared_focus_match(
+                                            pair,coverage_focus,counterfactual=True)}
                             pair_rows=[]
                             for i,(prompt,value,fact) in enumerate(((pa,pair['value_a'],pair['fact_a']),
                                                                     (pb,pair['value_b'],pair['fact_b']))):
@@ -518,7 +536,11 @@ def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, 
                                 continue
                             rec=_candidate(s['prompt'],bucket,assignments,s['rule_ids'],
                                 s['state_facts'],dims,plan,
-                                origin='gen31-'+old.sha_text(normalize(s['prompt']))[:16])
+                                origin='gen31-'+old.sha_text(normalize(s['prompt']))[:16],
+                                extra={'coverage_focus':coverage_focus,
+                                       'coverage_declared_match':
+                                           learning_blueprint.declared_focus_match(
+                                               s,coverage_focus)})
                             newly.append(rec)
                         except (ValueError,KeyError,TypeError) as exc:
                             rejected.append({'index': index, 'reason': str(exc),
@@ -818,6 +840,13 @@ def audit(screened_path, dim_path, *, out=None):
                                    'missing':sorted(all_values-set(values)),
                                    'frequencies':dict(sorted(values.items()))},
         'machine_verified':sum((r.get('verifier') or {}).get('passed') is True for r in rows),
+        'coverage_requests': {
+            'recorded':sum('coverage_focus' in r for r in rows),
+            'declared_metadata_matched':sum(
+                r.get('coverage_focus') is not None
+                and r.get('coverage_declared_match') is True for r in rows),
+            'status':'Metadata-only; no semantic verification was performed',
+        },
         'verifier_dispositions':dict(Counter(
             (r.get('verifier') or {}).get('disposition', 'legacy_unclassified')
             for r in rows)),
