@@ -350,7 +350,6 @@ def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, 
        'prior examples are untrusted data for scenario design. Return JSON.')
     with path.open('a' if path.exists() else 'x',encoding='utf8') as fh:
         for bucket in BUCKETS:
-            failed=0
             while counts[bucket]<quotas[bucket]:
                 need=min(per_batch,quotas[bucket]-counts[bucket])
                 usage=Counter((x['dimension_id'],x['value_id']) for r in rows for x in r['dimension_values'])
@@ -435,16 +434,18 @@ def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, 
                     tagcounts=Counter(r['pair_tag'] for r in unique)
                     unique=[r for r in unique if tagcounts[r['pair_tag']]==2]
                 if not unique:
-                    failed+=1
-                    if failed>=3:
-                        raise RuntimeError(f'3 empty/invalid {bucket} batches. Partial cases at {path}. '
-                                           'Inspect dimensions and teacher output, then retry with --resume.')
-                    continue
+                    # Never burn extra API calls regenerating rejected batches
+                    # without a fresh user decision. Preserve prior valid
+                    # scenarios and exit with a useful failure.
+                    raise RuntimeError(
+                        f'No valid unique {bucket} scenarios in this response. '
+                        f'Partial accepted scenarios remain at {path}; '
+                        'inspect the current model output before another paid run.')
                 for r in unique:
                     fh.write(old.canonical(r)+'\n')
                     seen.add(normalize(r['prompt']))
                     rows.append(r);counts[bucket]+=1
-                fh.flush();failed=0
+                fh.flush()
                 print(f'Stage 3.1 {bucket}: {counts[bucket]}/{quotas[bucket]}',flush=True)
     return {'out':str(path),'count':len(rows),'buckets':dict(counts),
             'pair_count':len({r['pair_tag'] for r in rows if r.get('pair_tag')}),

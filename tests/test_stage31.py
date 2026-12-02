@@ -272,6 +272,23 @@ class Stage31Tests(unittest.TestCase):
             self.assertEqual(d.propose(SKILL,plan,dims,out,Stub(),count=50,resume=True)['count'],50)
             with self.assertRaises(FileExistsError):d.propose(SKILL,plan,dims,out,Stub(),count=50)
 
+    def test_empty_scenario_batch_does_not_trigger_hidden_paid_retries(self):
+        class InvalidNatural(Stub):
+            def ask(self, **kwargs):
+                if kwargs['schema_name'] == 'skill_natural_cases':
+                    self.n += 1
+                    return {'cases': []}
+                return super().ask(**kwargs)
+        with tempfile.TemporaryDirectory() as tmp:
+            plan, dims = self.setup_run(tmp)
+            teacher = InvalidNatural()
+            dest = Path(tmp) / 'scenarios.jsonl'
+            with self.assertRaisesRegex(RuntimeError, 'No valid unique normal'):
+                d.propose(SKILL, plan, dims, dest, teacher,
+                          count=20, per_batch=1)
+            self.assertEqual(teacher.n, 1)
+            self.assertTrue(dest.is_file())
+
     def test_twenty_case_scenario_pilot_single_task_responses(self):
         """Single natural-task JSON outputs plus one pair per counterfactual."""
         class CountCalls(Stub):

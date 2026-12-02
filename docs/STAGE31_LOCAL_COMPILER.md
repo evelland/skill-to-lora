@@ -169,7 +169,7 @@ response ends mid-JSON and output tokens nearly equal 5,000, the output cap
 was likely reached. If usage is far below the cap or the text is malformed
 mid-object, test the same scenario generation with a stronger provider.
 Neither condition is proof of a provider bug; the original response is needed
-to diagnose it. No paid retries or inferred JSON repairs are automatic.
+to diagnose it. No paid retries or inferred JSON repairs are automatic. A structurally valid response containing zero usable or unique scenarios also stops after one call, rather than silently making two additional provider requests.
 
 Existing scenario batches that finished before the malformed completion are
 written to `scenarios.jsonl`, but a failed job on this experimental branch
