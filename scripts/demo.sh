@@ -11,7 +11,11 @@ if [[ ! -d .venv ]]; then
 fi
 # shellcheck disable=SC1091
 source .venv/bin/activate
-python -m pip install -e .
+if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "x86_64" ]]; then
+  python -m pip install -e ".[teacher-intel]"
+else
+  python -m pip install -e ".[teacher]"
+fi
 python -m unittest discover -s tests -v
 
 if [[ ! -f "$R/data/manifest.json" ]]; then

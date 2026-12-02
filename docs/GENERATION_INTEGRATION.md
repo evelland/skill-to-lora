@@ -4,15 +4,22 @@ The workbench now talks to **the real existing `skill2lora.core.distill` functio
 
 ## Run
 
-From the repository root, with Python 3.10–3.12 and sufficient RAM for the model:
+From the repository root. Python 3.10–3.12 is recommended for Intel macOS; generation also requires sufficient RAM for the model:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
+# Browser preview and tests (no ML dependencies):
 python -m pip install -e .
 python -m unittest discover -s tests -v
+
+# To enable real local teacher generation, install ONE matching extra:
+# Intel Mac (uname -m is x86_64): python -m pip install -e ".[teacher-intel]"
+# Apple Silicon or supported Linux: python -m pip install -e ".[teacher]"
 python -m skill2lora.platform.cli serve
 ```
+
+Check `uname -m` before installing model extras. On Intel macOS, official PyTorch x86_64 wheels stop at 2.2.2, so the `teacher-intel` extra pins that version, NumPy 1.x, and a compatible Transformers/PEFT/Accelerate set. An Intel Mac runs generation on CPU and may be slow. 
 
 Open `http://127.0.0.1:8000/#define`. In `skill`, import `skills/inbox-triage/SKILL.md` and `examples/inbox-triage-prompts.jsonl`, select a local/Hugging Face model and device, then click `generate`. The first run may download model weights. A single in-memory worker generates responses, and the page polls until the job is complete. On completion, candidate rows automatically open in `data/`; you can download `unverified.jsonl` from the skill tab. Generated outputs are **not train-ready** and cannot be marked approved without independent verification.
 
