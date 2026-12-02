@@ -39,6 +39,21 @@ An empty `state_facts` array is **not evidence of a valid task**; it means the g
 
 This contract is specific to the Stage 3.1 pilot and will become a versioned `CandidateExample` interface before the compiler and orchestration modules are decoupled. Do not promote rejected raw provider output directly into training data.
 
+## Experimental Stage 3.1 resume contract
+
+`POST /v1/stage31-jobs/{job_id}/resume` is a localhost-only, same-origin
+explicit action. It requires `acknowledge_api_billing=true`, the original
+`source_sha256` and applicable provider keys (or keys configured on the server).
+Only failed/interrupted jobs or review gates lacking in-memory billing consent
+can be resumed. The backend validates immutable source and configuration, saved
+approval hashes and cumulative call/token usage before scheduling work.
+
+No resumed operation automatically approves a review gate, silently resets a
+budget, or retries after an invalid batch. Completed artifacts are immutable
+except for authorized review edits; accepted scenario lines are append-only.
+The durable manifest deliberately excludes credentials. These are local
+prototype guarantees, not a hosted authorization or billing security contract.
+
 ## Integration invariants
 
 1. Reject changed hashes, incompatible base models, or absent approvals.
