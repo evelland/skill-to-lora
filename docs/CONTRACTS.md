@@ -28,6 +28,17 @@ All input to the web preview is local to the loopback HTTP server. Do not expose
 | `EvaluationReport` | paired task IDs, outcomes, baseline metrics, regressions, latency, cost, split hash | Independent evidence |
 | `DeliveryBundle` | base model revision, adapter/patch/prompt, runtime, model card, eval report, rollback | Reproducible handoff |
 
+## Stage 3.1 candidate records (experimental; not a public stable API)
+
+The draft compiler stores JSONL candidate scenarios with:
+- `id`, `prompt`, `bucket`, `dimension_values` (known dimension/value IDs), `rule_ids`, and `state_facts` (array of nonblank strings; may be empty);
+- immutable skill/plan/dimension hashes, generation model identity, origin group and optional counterfactual-pair metadata;
+- `annotation_warnings` when nonessential metadata is incomplete (for example, `missing_supporting_state_facts`).
+
+An empty `state_facts` array is **not evidence of a valid task**; it means the generated candidate remains subject to semantic evidence review. Missing or malformed arrays fail structural validation. The quality screen records annotation warnings independently from hard failures, and `human_review.approved` remains false until an explicit review. Existing JSONL consumers must not interpret a warning-free candidate, or a model-judge pass, as approved ground truth.
+
+This contract is specific to the Stage 3.1 pilot and will become a versioned `CandidateExample` interface before the compiler and orchestration modules are decoupled. Do not promote rejected raw provider output directly into training data.
+
 ## Integration invariants
 
 1. Reject changed hashes, incompatible base models, or absent approvals.
