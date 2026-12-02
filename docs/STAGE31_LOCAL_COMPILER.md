@@ -101,8 +101,15 @@ directly into the training dataset.
 
 - Plans/dimensions have an independently configurable output-token allowance
   (default 8,000).
-- High-volume scenario, demonstration and judge calls have smaller per-phase
-  limits. Initial job defaults: 72 calls and 80,000 provider-reported tokens.
+- Scenarios for the **20-example pilot** are generated as **one natural task
+  per response**, or one complete counterfactual pair. This avoids asking a
+  provider to return four large code diffs within one JSON document. For
+  larger experiments, natural scenarios use two per request while we
+  benchmark stable batched generation.
+- Scenario output allowance is now up to 5,000 tokens (previously 3,000).
+  Demonstration and judge limits remain smaller. Initial job defaults are
+  still 72 calls and 80,000 provider-reported tokens, which may be exhausted
+  sooner because smaller batches repeat more prompt context.
 - Usage/call counters are **stop conditions, not dollar caps**. Incomplete,
   invalid, timed-out and provider-retried calls can still incur charges.
 - The **stop job** button prevents new phases and attempts to terminate the
@@ -142,3 +149,30 @@ before scaling.
 Persistent/resumable bulk jobs, large-batch generation, dollar-denominated
 provider budgets, quantitative judge calibration, automated LoRA training,
 and 1,000–3,000 example production remain separate workstreams.
+
+## Why a scenario might still return invalid JSON
+
+This stage is now intentionally **one output object per user-task proposal**
+inside the 20-example pilot, rather than four long tasks per response. The
+counterfactual case includes two matched alternatives in one response. More
+requests mean somewhat higher repeated input-token overhead, but each
+completion is less likely to exceed its JSON/token budget.
+
+DeepSeek's structured output mode can still occasionally return malformed or
+truncated JSON. The adapter preserves usage and saves the raw rejected text
+as `scenarios.invalid-<sha>.txt` in that job's private temporary directory.
+The error now reports whether parsing failed near the end and the provider's
+reported output token consumption against the configured cap.
+
+**Before restarting** after a failure, examine that file locally. If the
+response ends mid-JSON and output tokens nearly equal 5,000, the output cap
+was likely reached. If usage is far below the cap or the text is malformed
+mid-object, test the same scenario generation with a stronger provider.
+Neither condition is proof of a provider bug; the original response is needed
+to diagnose it. No paid retries or inferred JSON repairs are automatic.
+
+Existing scenario batches that finished before the malformed completion are
+written to `scenarios.jsonl`, but a failed job on this experimental branch
+still cannot resume from the browser after restart. Persistent, resumable
+scenario production is the next infrastructure milestone; do not expand the
+per-error recovery machinery.

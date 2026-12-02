@@ -162,6 +162,27 @@ class ProviderTests(unittest.TestCase):
                 self.assertEqual(model.invalid_output, payload)
                 self.assertEqual(model.last_usage["total_tokens"], 28)
 
+    def test_truncated_scenario_json_reports_usage_not_contents(self):
+        broken = '{"cases":[{"prompt":"A task with a diff"'
+        result = {
+            **RESULT,
+            "output": [{"type":"message", "content":[
+                {"type":"output_text", "text":broken}]}],
+            "usage":{"input_tokens": 1300, "output_tokens": 5000,
+                     "total_tokens":6300},
+        }
+        teacher = ProviderTeacher(
+            "deepseek", "deepseek-flash",
+            max_output_tokens=5000, transport=lambda _: result)
+        with self.assertRaises(TeacherError) as caught:
+            teacher.ask(instructions="JSON only", user="scenario",
+                        schema=SCHEMA, schema_name="skill_natural_cases")
+        self.assertIn("near end", str(caught.exception))
+        self.assertIn("output tokens 5000/5000", str(caught.exception))
+        self.assertNotIn("A task with a diff", str(caught.exception))
+        self.assertEqual(teacher.invalid_output, broken)
+        self.assertEqual(teacher.last_usage["total_tokens"], 6300)
+
     def test_incomplete_response_is_rejected(self):
         bad = {**RESULT, "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}
         model = ProviderTeacher("deepseek", "deepseek-flash", transport=lambda _: bad)

@@ -20,7 +20,7 @@ PHASES = ("plan", "dimensions", "scenarios", "demonstrations",
 # Bound response and reasoning token usage by task. Limits must accommodate
 # structured JSON; failures remain visible rather than silently retried.
 PHASE_OUTPUT_CAPS = {
-    "plan": 12000, "dimensions": 12000, "scenarios": 3500,
+    "plan": 12000, "dimensions": 12000, "scenarios": 5000,
     "demonstrations": 1800, "verification": 1200,
     "pair_review": 1400,
 }
@@ -126,7 +126,12 @@ def run_phase(root: Path, phase: str, teacher_factory=BudgetedTeacher) -> dict:
     if phase == "scenarios":
         return stage31_data.propose(skill, plan, dims, scenarios,
                                     teacher("scenario"),
-                                    count=config["count"], per_batch=4, resume=True)
+                                    # Prioritize single, complete examples in the
+                                    # 20-case research pilot; paired cases still
+                                    # generate two variants in a single request.
+                                    count=config["count"],
+                                    per_batch=1 if config["count"] <= 20 else 2,
+                                    resume=True)
     if phase == "demonstrations":
         return stage3_data.demonstrate(skill, plan, scenarios, demos,
                                        teacher("teacher"), resume=True)

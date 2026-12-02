@@ -272,6 +272,34 @@ class Stage31Tests(unittest.TestCase):
             self.assertEqual(d.propose(SKILL,plan,dims,out,Stub(),count=50,resume=True)['count'],50)
             with self.assertRaises(FileExistsError):d.propose(SKILL,plan,dims,out,Stub(),count=50)
 
+    def test_twenty_case_scenario_pilot_single_task_responses(self):
+        """Single natural-task JSON outputs plus one pair per counterfactual."""
+        class CountCalls(Stub):
+            def __init__(self):
+                super().__init__()
+                self.natural_sizes = []
+                self.pair_sizes = []
+            def ask(self, **kw):
+                if kw['schema_name'] == 'skill_natural_cases':
+                    self.natural_sizes.append(int(
+                        kw['user'].split('Produce exactly ')[1].split(' genuinely')[0]))
+                if kw['schema_name'] == 'skill_counterfactual_pairs':
+                    self.pair_sizes.append(int(
+                        kw['user'].split('Produce exactly ')[1].split(' COUNTERFACTUAL')[0]))
+                return super().ask(**kw)
+        with tempfile.TemporaryDirectory() as tmp:
+            plan, dims = self.setup_run(tmp)
+            teacher = CountCalls()
+            target = Path(tmp) / 'scenarios.jsonl'
+            result = d.propose(SKILL, plan, dims, target, teacher,
+                               count=20, per_batch=1)
+            self.assertEqual(result['count'], 20)
+            self.assertEqual(len(teacher.natural_sizes), 16)
+            self.assertTrue(all(size == 1 for size in teacher.natural_sizes))
+            self.assertEqual(teacher.pair_sizes, [1, 1])
+            self.assertEqual(teacher.n, 18)
+            self.assertEqual(result['pair_count'], 2)
+
     def test_full_mock_pipeline_without_api(self):
         with tempfile.TemporaryDirectory() as tmp:
             plan,dims=self.setup_run(tmp)

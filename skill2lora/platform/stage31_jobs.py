@@ -74,7 +74,7 @@ def validate_request(payload: dict) -> dict:
     token_limit = payload.get("max_total_tokens", 80000)
     if isinstance(token_limit, bool) or not isinstance(token_limit, int) or not 15000 <= token_limit <= 500000:
         raise Stage31Error("max_total_tokens must be between 15,000 and 500,000")
-    max_output = payload.get("max_output_tokens", 3000)
+    max_output = payload.get("max_output_tokens", 5000)
     if isinstance(max_output, bool) or not isinstance(max_output, int) or not 1000 <= max_output <= 6000:
         raise Stage31Error("max_output_tokens must be between 1,000 and 6,000")
     analysis_output = payload.get("analysis_max_output_tokens", 8000)

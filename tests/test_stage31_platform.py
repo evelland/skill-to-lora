@@ -232,6 +232,26 @@ class BudgetTests(unittest.TestCase):
             ("pair_review", "openai", "separate-judge")
         ])
 
+    def test_scenario_pilot_output_budget_and_batching_are_bounded(self):
+        from skill2lora.platform.stage31_worker import PHASE_OUTPUT_CAPS
+        self.assertEqual(PHASE_OUTPUT_CAPS["scenarios"], 5000)
+        base = validate_request(REQUEST)
+        self.assertEqual(base["max_output_tokens"], 5000)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "config.json").write_text(json.dumps(base))
+            for n, expected_batch in ((20, 1), (50, 2)):
+                data = {**base, "count": n}
+                (root / "config.json").write_text(json.dumps(data))
+                with patch("skill2lora.platform.stage31_worker.stage31_data.propose",
+                           return_value={}) as mocked:
+                    def teacher_factory(model, config, ledger, *, phase, provider):
+                        return SimpleNamespace(model=model)
+                    run_phase(root, "scenarios", teacher_factory=teacher_factory)
+                    self.assertEqual(mocked.call_args.kwargs["per_batch"], expected_batch)
+                    self.assertTrue(mocked.call_args.kwargs["resume"])
+                    self.assertEqual(mocked.call_args.kwargs["count"], n)
+
     def test_worker_rejects_unknown_phase(self):
         with self.assertRaisesRegex(ValueError, "Unsupported"):
             run_phase(Path("/unused"), "some-shell-command")

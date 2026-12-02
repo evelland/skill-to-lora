@@ -131,9 +131,19 @@ class ProviderTeacher:
             parsed = json.loads(clean)
         except json.JSONDecodeError as exc:
             self.invalid_output = output
+            # Structured-output transports may return a completed-but-broken
+            # JSON object. Avoid claiming truncation without provider evidence.
+            # Save the entire original response to the private diagnostics file
+            # via BudgetedTeacher; expose only length/usage in the error.
+            near_end = exc.pos >= max(0, len(clean) - 32)
+            output_used = self.last_usage.get("output_tokens")
+            used = output_used if isinstance(output_used, int) else "unknown"
             raise TeacherError(
                 f"Provider returned invalid JSON at line {exc.lineno}, "
-                f"column {exc.colno} ({len(clean)} characters)") from None
+                f"column {exc.colno} ({len(clean)} characters; "
+                f"{'near end' if near_end else 'mid-response'}; "
+                f"output tokens {used}/{self.max_output_tokens}). "
+                "The original response was saved locally for inspection.") from None
         if not isinstance(parsed, dict):
             self.invalid_output = output
             raise TeacherError("Provider returned a non-object JSON response")
