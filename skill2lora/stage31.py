@@ -20,7 +20,6 @@ def main():
     q=basic('dimensions')
     q.add_argument('--model',default='gpt-6.2-astra')
     q.add_argument('--effort',default='medium',choices=('low','medium','high','xhigh'))
-    q.add_argument('--repair-draft',help='Reuse an unverified rejected dimensions draft instead of re-extracting')
     q=basic('propose')
     q.add_argument('--model',default='gpt-6.2-astra')
     q.add_argument('--effort',default='medium',choices=('low','medium','high','xhigh'))
@@ -40,8 +39,7 @@ def main():
     q.add_argument('--out')
     a=p.parse_args()
     if a.command=='dimensions':
-        result=d.dimensions(a.skill,a.plan,a.out,OpenAITeacher(a.model,a.effort),
-                            repair_draft=a.repair_draft)
+        result=d.dimensions(a.skill,a.plan,a.out,OpenAITeacher(a.model,a.effort))
     elif a.command=='propose':
         result=d.propose(a.skill,a.plan,a.dimensions,a.out,
                          OpenAITeacher(a.model,a.effort),count=a.count,

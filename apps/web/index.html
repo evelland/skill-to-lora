@@ -65,14 +65,11 @@
         </div>
         <div class="generation-panel" id="stage31-panel">
           <div class="card-bar"><span class="panel-label">$ compile / stage 3.1</span><span class="tiny-meta">LOCALHOST ONLY · CLOUD API</span></div>
-          <p class="verifier-note">Start from SKILL.md without a prompts file. A saved plan from an earlier failed job can be imported and reapproved without paying to regenerate it. Dimensions and scenarios still need explicit approvals.</p>
+          <p class="verifier-note">Compile a SKILL.md into rule-grounded behavioral dimensions and training examples. Reuse a saved approved plan if available; subjective dimension-quality warnings are reviewed instead of triggering repeat API calls.</p>
           <div class="generation-controls">
             <button class="button button-outline" id="stage31-import-plan" type="button">↑ reuse approved plan.json</button>
             <input id="stage31-plan-file" type="file" accept=".json,application/json" hidden>
             <span class="tiny-meta" id="stage31-plan-state">new plan will be generated</span>
-            <button class="button button-outline" id="stage31-import-draft" type="button">↑ reuse rejected dimensions draft</button>
-            <input id="stage31-draft-file" type="file" accept=".json,application/json" hidden>
-            <span class="tiny-meta" id="stage31-draft-state">optional · requires matching plan</span>
           </div>
           <div class="generation-controls">
             <label class="field-label" for="stage31-analysis-provider">analysis + dimensions</label>
@@ -117,8 +114,6 @@
             <label class="sr-only" for="stage31-jobid">Reconnect by job ID</label>
             <input type="text" spellcheck="false" id="stage31-jobid" placeholder="job ID to reconnect" aria-label="Existing Stage 3.1 job ID">
             <button type="button" id="stage31-reconnect" class="button button-outline">reconnect</button>
-            <button type="button" id="stage31-retry" class="button button-outline" disabled>retry failed plan/dimensions ↵</button>
-            <label class="stage31-consent"><input id="stage31-repair-draft" type="checkbox" checked> Repair rejected dimensions draft on retry (one billable model call)</label>
             <button type="button" id="stage31-cancel" class="button button-outline" disabled>stop job</button>
           </div>
           <div class="generation-footer">
@@ -127,8 +122,20 @@
           <div id="stage31-review" class="stage31-review" hidden>
             <div class="card-bar"><span class="panel-label" id="stage31-artifact-title">review source-grounded plan</span><span class="state-pill">HUMAN GATE</span></div>
             <p class="verifier-note">Review the complete artifact below before proceeding. After scenarios, this is your final opportunity to inspect the proposed tasks and current token usage before the per-example demonstrations and judgments begin. Approval authorizes the next billable phase.</p>
+            <p id="stage31-review-warnings" class="verifier-note" hidden></p>
             <pre id="stage31-artifact" class="data-pre stage31-artifact"></pre>
-            <div class="action-line"><button id="stage31-approve" class="button button-primary" type="button">approve and continue ↵</button></div>
+            <div id="stage31-edit-panel" hidden>
+              <p class="verifier-note">Edit dimensions, values, rule IDs, and risks as JSON. The server regenerates exact source quotations from approved rule IDs and rechecks hard constraints before saving.</p>
+              <textarea id="stage31-edit-json" rows="16" spellcheck="false" aria-label="Edit behavioral dimensions JSON"></textarea>
+              <div class="action-line">
+                <button id="stage31-save-edit" class="button button-outline" type="button">save revised dimensions</button>
+                <button id="stage31-cancel-edit" class="button button-text" type="button">cancel editing</button>
+              </div>
+            </div>
+            <div class="action-line">
+              <button id="stage31-edit" class="button button-outline" type="button" hidden>edit dimensions</button>
+              <button id="stage31-approve" class="button button-primary" type="button">approve and continue ↵</button>
+            </div>
           </div>
           <div class="generation-footer">
             <button class="button button-outline" type="button" id="stage31-download" disabled>↓ screened.jsonl</button>

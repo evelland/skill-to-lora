@@ -122,19 +122,7 @@ def run_phase(root: Path, phase: str, teacher_factory=BudgetedTeacher) -> dict:
     if phase == "plan":
         return stage3_data.analyze(skill, plan, teacher("analysis"))
     if phase == "dimensions":
-        repair_name = config.get("repair_dimensions_draft")
-        repair = None
-        if repair_name is not None:
-            import re
-            if not isinstance(repair_name, str) or not re.fullmatch(
-                r"dimensions\.rejected-(?:[0-9a-f]{12}|imported)\.json", repair_name
-            ):
-                raise ValueError("Invalid internal rejected-dimensions draft name")
-            repair = root / repair_name
-            if not repair.is_file() or repair.is_symlink():
-                raise ValueError("Approved local rejected-dimensions draft missing")
-        return stage31_data.dimensions(
-            skill, plan, dims, teacher("analysis"), repair_draft=repair)
+        return stage31_data.dimensions(skill, plan, dims, teacher("analysis"))
     if phase == "scenarios":
         return stage31_data.propose(skill, plan, dims, scenarios,
                                     teacher("scenario"),

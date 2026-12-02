@@ -134,109 +134,38 @@ class Stage31Jobs:
             (root / "SKILL.md").write_text(request.pop("source"), encoding="utf8")
             (root / "config.json").write_text(json.dumps(request), encoding="utf8")
             (root / "calls.json").write_text(json.dumps({"calls": 0, "reported_tokens": 0}), encoding="utf8")
-            imported_plan = payload.get("existing_plan")
+            # Optional free reuse of a source-validated approved plan. No
+            # rejected-draft imports, digest workarounds or repair state.
             plan_text = payload.get("existing_plan_text")
             if plan_text is not None:
-                # Preserve exact original plan.json bytes on recovery, rather
-                # than reserializing JSON and changing its provenance digest.
-                if not isinstance(plan_text, str) or len(plan_text.encode("utf8")) > 180000:
-                    temp.cleanup()
-                    raise Stage31Error("Original plan.json text must be UTF-8 under 180KB")
                 try:
-                    original_plan = json.loads(plan_text)
-                except (TypeError, ValueError):
-                    temp.cleanup()
-                    raise Stage31Error("Original plan.json text is not valid JSON")
-                if (not isinstance(original_plan, dict) or
-                        (imported_plan is not None and imported_plan != original_plan)):
-                    temp.cleanup()
-                    raise Stage31Error("Original plan file and selected plan object differ")
-                imported_plan = original_plan
-            if imported_plan is not None:
-                try:
-                    if (not isinstance(imported_plan, dict) or
-                            len(json.dumps(imported_plan)) > 160000):
-                        raise ValueError("Malformed or oversized existing_plan")
-                    # Old jobs may have been exported with different whitespace.
-                    # Trust the JSON structure only after exact skill/quote checks.
-                    canonical_plan = (
-                        json.dumps(imported_plan, ensure_ascii=False,
-                                   sort_keys=True, indent=2) + "\n")
-                    if plan_text is None:
-                        plan_text = canonical_plan
-                    else:
-                        # Earlier UI exports lost the original JSON whitespace.
-                        # If the canonical research writer recreates EXACTLY the
-                        # archived draft digest, prefer its bytes. Never accept
-                        # a plan merely because its contents seem similar.
-                        prior_draft = payload.get("existing_dimensions_draft")
-                        original_hash = (prior_draft.get("plan_sha256")
-                                         if isinstance(prior_draft, dict) else None)
-                        if (isinstance(original_hash, str)
-                                and sha256(plan_text.encode("utf8")).hexdigest()
-                                != original_hash
-                                and sha256(canonical_plan.encode("utf8")).hexdigest()
-                                == original_hash):
-                            plan_text = canonical_plan
+                    if (not isinstance(plan_text, str) or not plan_text.strip()
+                            or len(plan_text.encode("utf8")) > 180000):
+                        raise ValueError("Saved plan must be UTF-8 JSON under 180KB")
+                    plan_object = json.loads(plan_text)
+                    if not isinstance(plan_object, dict):
+                        raise ValueError("Saved plan must be a JSON object")
                     (root / "plan.json").write_text(plan_text, encoding="utf8")
                     from skill2lora.stage3_data import load_plan
                     load_plan(root / "plan.json", root / "SKILL.md")
                 except (ValueError, TypeError, KeyError, OSError):
                     temp.cleanup()
                     raise Stage31Error(
-                        "Imported plan failed skill/quote validation; use the exact original SKILL.md")
-            imported_draft = payload.get("existing_dimensions_draft")
-            if imported_draft is not None:
-                if imported_plan is None:
-                    temp.cleanup()
-                    raise Stage31Error("Import the matching plan before a rejected dimensions draft")
-                # Match the research pipeline's *decoded text* skill hash,
-                # including Python's universal newline normalization.
-                from skill2lora.stage3_data import sha_text
-                expected_skill = sha_text((root / "SKILL.md").read_text(encoding="utf8"))
-                expected_plan = sha256((root / "plan.json").read_bytes()).hexdigest()
-                if (not isinstance(imported_draft, dict)
-                        or len(json.dumps(imported_draft)) > 240000
-                        or imported_draft.get("status") != "rejected_unverified"
-                        or not isinstance(imported_draft.get("candidate"), dict)):
-                    temp.cleanup()
-                    raise Stage31Error(
-                        "Rejected draft is not a valid unverified dimensions candidate")
-                if imported_draft.get("skill_sha256") != expected_skill:
-                    old_skill = imported_draft.get("skill_sha256")
-                    temp.cleanup()
-                    raise Stage31Error(
-                        "Rejected draft SKILL.md hash differs from the selected skill "
-                        f"(draft {str(old_skill)[:12]}, selected {expected_skill[:12]}). "
-                        "Use the SKILL.md from the same original run.")
-                if imported_draft.get("plan_sha256") != expected_plan:
-                    old_plan = imported_draft.get("plan_sha256")
-                    temp.cleanup()
-                    raise Stage31Error(
-                        "Rejected draft plan.json hash differs from the selected plan "
-                        f"(draft {str(old_plan)[:12]}, selected {expected_plan[:12]}). "
-                        "Use the exact original plan.json file from the draft's job; "
-                        "different JSON formatting or a different run changes the hash.")
-                draft_path = root / "dimensions.rejected-imported.json"
-                draft_path.write_text(
-                    json.dumps(imported_draft, ensure_ascii=False), encoding="utf8")
-                request["repair_dimensions_draft"] = draft_path.name
-                (root / "config.json").write_text(
-                    json.dumps(request), encoding="utf8")
+                        "Saved plan does not match the selected SKILL.md or is invalid")
             job_id = uuid.uuid4().hex
             self._credentials[job_id] = secrets
             self._jobs[job_id] = {
                 "job_id": job_id,
-                "status": "awaiting_plan_approval" if imported_plan is not None else "queued",
+                "status": "awaiting_plan_approval" if plan_text is not None else "queued",
                 "phase": "plan",
-                "completed_phases": ["plan"] if imported_plan is not None else [],
+                "completed_phases": ["plan"] if plan_text is not None else [],
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "source_sha256": sha256((root / "SKILL.md").read_bytes()).hexdigest(),
                 "config": request, "temp": temp, "root": root,
                 "error": None, "approvals": {}, "rows": None,
                 "cancel_requested": False, "process": None,
             }
-        if imported_plan is None:
+        if plan_text is None:
             self._pool.submit(self._run, job_id, ("plan",))
         return self.status(job_id)
 
@@ -423,58 +352,48 @@ class Stage31Jobs:
         self._pool.submit(self._run, job_id, phases)
         return self.status(job_id)
 
-    def retry(self, job_id: str, body: dict) -> dict:
-        """Explicitly retry only a failed plan/dimensions phase.
-
-        Paid calls are never retried by the worker without a fresh user action.
-        Prior plan approval is preserved when retrying dimensions. Because
-        credentials are discarded on failure, BYOK keys must be reentered or
-        available from the local server environment.
-        """
-        if not isinstance(body, dict) or body.get("acknowledge_api_billing") is not True:
-            raise Stage31Error("Retry requires explicit API billing acknowledgement")
+    def edit_dimensions(self, job_id: str, body: dict) -> dict:
+        """Review-stage JSON edits only; source quotes and provenance are server-owned."""
+        from skill2lora import stage3_data, stage31_data
+        if not isinstance(body, dict) or not isinstance(body.get("sha256"), str):
+            raise Stage31Error("Current dimensions SHA-256 is required")
+        candidate = body.get("data")
+        if not isinstance(candidate, dict):
+            raise Stage31Error("Edited dimensions must be a JSON object")
+        if len(json.dumps(candidate, ensure_ascii=False)) > 160000:
+            raise Stage31Error("Edited dimensions are too large")
         job = self._job(job_id)
         with self._lock:
-            if job["status"] != "failed" or job["phase"] not in ("plan", "dimensions"):
-                raise Stage31Error("Only a failed plan or dimensions phase may be retried")
-            phase = job["phase"]
-            if phase == "dimensions" and "plan" not in job["completed_phases"]:
-                raise Stage31Error("No validated plan to preserve")
-            if (job["root"] / ARTIFACTS[phase]).exists():
-                raise Stage31Error("Validated artifact already exists; cannot overwrite it")
-            changes = {}
-            for key in ("analysis_provider", "analysis_model", "reasoning_effort",
-                        "analysis_max_output_tokens"):
-                if key in body:
-                    changes[key] = body[key]
-            payload = {**job["config"], **changes,
-                       "source": (job["root"] / "SKILL.md").read_text(encoding="utf8"),
-                       "acknowledge_api_billing": True}
-            new_config = validate_request(payload)
-            secrets = self._select_keys(body, new_config)
-            new_config.pop("source")
-            use_draft = body.get("repair_rejected_draft", True)
-            if not isinstance(use_draft, bool):
-                raise Stage31Error("repair_rejected_draft must be a boolean")
-            if phase == "dimensions" and use_draft:
-                # Always use the most recently rejected local candidate;
-                # no arbitrary filenames or client-provided paths.
-                rejected = sorted(
-                    job["root"].glob("dimensions.rejected-*.json"),
-                    key=lambda f: (f.stat().st_mtime_ns, f.name),
-                )
-                if rejected:
-                    new_config["repair_dimensions_draft"] = rejected[-1].name
-            else:
-                new_config.pop("repair_dimensions_draft", None)
-            # Preserve previous call/token accounting and all approved artifacts.
-            (job["root"] / "config.json").write_text(
-                json.dumps(new_config), encoding="utf8")
-            job["config"] = new_config
-            self._credentials[job_id] = secrets
-            job.update(status="queued", error=None, cancel_requested=False)
-        self._pool.submit(self._run, job_id, (phase,))
-        return self.status(job_id)
+            if job["status"] != "awaiting_dimensions_approval":
+                raise Stage31Error("Dimensions may only be edited at their review gate")
+            root = job["root"]
+            path = root / "dimensions.json"
+            if sha256(path.read_bytes()).hexdigest() != body["sha256"]:
+                raise Stage31Error("Dimensions changed; reload before editing")
+            original = json.loads(path.read_text(encoding="utf8"))
+            plan = stage3_data.load_plan(root / "plan.json", root / "SKILL.md")
+            # Ignore all client-provided provenance, generated quotes, and
+            # review fields. Accept only the three human-editable structures.
+            edited = {key: candidate.get(key) for key in
+                      ("dimensions", "universal_requirements", "coverage_risks")}
+            try:
+                stage31_data.ground_dimension_quotes(edited, plan)
+                stage31_data.validate_dimensions(
+                    edited, stage3_data.read_skill(root / "SKILL.md"), plan)
+            except (ValueError, TypeError, KeyError) as exc:
+                raise Stage31Error(f"Edited dimensions failed structural validation: {exc}") from None
+            original.update(edited)
+            original["review_warnings"] = stage31_data.dimension_warnings(edited)
+            original["human_edited"] = True
+            original["status"] = "teacher_proposal_not_human_approved"
+            # Atomic replacement and SHA-bound approvals prevent approving a
+            # stale version. Nothing else changes until explicit approval.
+            staged = root / "dimensions.edit.tmp"
+            staged.write_text(
+                json.dumps(original, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                encoding="utf8")
+            staged.replace(path)
+        return self.artifact(job_id, "dimensions")
 
     def cancel(self, job_id: str) -> dict:
         job = self._job(job_id)

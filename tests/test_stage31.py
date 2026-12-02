@@ -103,125 +103,65 @@ class Stage31Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'source anchoring'):
                 d._load_dimensions(dims,SKILL,plan)
 
-    def test_bad_analysis_draft_is_saved(self):
-        class Bad(Stub):
-            def ask(self,**kw):
-                obj=super().ask(**kw)
-                obj['dimensions'][0]['source_quote']='Invented quote'
-                return obj
-        with tempfile.TemporaryDirectory() as tmp:
-            plan=plan_at(tmp)
-            with self.assertRaises(ValueError):
-                d.dimensions(SKILL,plan,Path(tmp)/'dimensions.json',Bad())
-            self.assertEqual(len(list(Path(tmp).glob('dimensions.rejected-*.json'))),1)
-
-
-    def test_explicit_draft_repair_fixes_unanchored_source_quote(self):
-        class BadAnchor(Stub):
+    def test_deepseek_paraphrase_and_short_severity_labels_are_not_failures(self):
+        """DeepSeek's D6 style severity labels are valid, even when short."""
+        class DeepSeekLike(Stub):
             def ask(self, **kwargs):
-                candidate = super().ask(**kwargs)
-                candidate['dimensions'][0]['source_quote'] = (
-                    'This sentence was paraphrased and does not occur in the source.'
+                data = super().ask(**kwargs)
+                data['dimensions'][0]['source_quote'] = (
+                    'Model paraphrased this quote and lost its exact line wrapping.'
                 )
-                return candidate
-
-        class CorrectAnchor(Stub):
-            def __init__(self):
-                super().__init__()
-                self.seen_instructions = ''
-            def ask(self, **kwargs):
-                self.seen_instructions = kwargs['instructions']
-                return super().ask(**kwargs)
-
+                data['dimensions'].append({
+                    'id': 'D6', 'name': 'Severity of a finding',
+                    'description': 'Severity category',
+                    'rule_ids': ['R1'],
+                    'source_quote': 'Severity is one of critical, major, minor.',
+                    'values': [
+                        {'id': 'v1', 'description': 'critical'},
+                        {'id': 'v2', 'description': 'major'},
+                        {'id': 'v3', 'description': 'minor'},
+                    ]})
+                return data
         with tempfile.TemporaryDirectory() as tmp:
             plan = plan_at(tmp)
-            path = Path(tmp) / 'dimensions.json'
-            bad = BadAnchor()
-            with self.assertRaisesRegex(ValueError, 'lacks literal source anchoring'):
-                d.dimensions(SKILL, plan, path, bad)
-            self.assertEqual(bad.n, 1)  # No automatic paid quote-repair call
-            drafts = list(Path(tmp).glob('dimensions.rejected-*.json'))
-            self.assertEqual(len(drafts), 1)
-            self.assertFalse(path.exists())
-            corrected = CorrectAnchor()
-            result = d.dimensions(SKILL, plan, path, corrected, repair_draft=drafts[0])
-            self.assertEqual(corrected.n, 1)
-            self.assertIn('exact, contiguous', corrected.seen_instructions)
-            self.assertIn('source_quote', corrected.seen_instructions)
-            self.assertEqual(result['dimensions'], 3)
-            self.assertTrue(path.exists())
-            data = json.loads(path.read_text())
+            target = Path(tmp) / 'dimensions.json'
+            teacher = DeepSeekLike()
+            result = d.dimensions(SKILL, plan, target, teacher)
+            self.assertEqual(teacher.n, 1)
+            self.assertEqual(result['dimensions'], 4)
+            self.assertEqual(len(list(Path(tmp).glob('dimensions.rejected*'))), 0)
+            stored = json.loads(target.read_text())
             skill_text = old.read_skill(SKILL)
-            self.assertTrue(all(
-                item['source_quote'] in skill_text for item in data['dimensions']))
+            for dim in stored['dimensions']:
+                self.assertIn(dim['source_quote'], skill_text)
+                self.assertEqual(
+                    dim['source_quote'],
+                    'Every finding MUST be grounded in a specific changed line')
+            self.assertTrue(any('D6/v2' in x for x in stored['review_warnings']))
+            self.assertTrue(any('D6/v3' in x for x in stored['review_warnings']))
 
-    def test_unknown_universal_refs_retry_once_and_preserve_draft(self):
-        class Recover(Stub):
+    def test_wrong_rule_references_fail_once_without_auto_retry(self):
+        class Wrong(Stub):
             def ask(self, **kwargs):
                 result = super().ask(**kwargs)
-                if self.n == 1:
-                    result['universal_requirements'] = [
-                        'Return only the required JSON fields', 'R99']
+                result['universal_requirements'] = ['R999']
                 return result
         with tempfile.TemporaryDirectory() as tmp:
             plan = plan_at(tmp)
-            teacher = Recover()
-            out = Path(tmp)/'dimensions.json'
-            result = d.dimensions(SKILL, plan, out, teacher)
-            self.assertEqual(teacher.n, 2)
-            self.assertTrue(out.exists())
-            self.assertEqual(len(result['rejected_drafts']), 1)
-            rejected = json.loads(Path(result['rejected_drafts'][0]).read_text())
-            self.assertEqual(rejected['status'], 'rejected_unverified')
-            self.assertIn('R99', rejected['error'])
-            self.assertIn('R2', json.loads(out.read_text())['universal_requirements'])
-
-    def test_repair_saved_draft_makes_only_one_api_call(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            plan = plan_at(tmp)
-            candidate = Stub().ask(instructions='',user='',schema={},
-                                   schema_name='skill_behavior_dimensions')
-            candidate['universal_requirements'] = ['read-only behavior', 'R999']
-            draft = Path(tmp)/'dimensions.rejected-old.json'
-            draft.write_text(json.dumps({'status':'rejected_unverified',
-                                         'candidate':candidate,
-                                         'error':'Unknown universal-rule references'}))
-            teacher = Stub()
-            target = Path(tmp)/'dimensions.json'
-            result = d.dimensions(SKILL, plan, target, teacher, repair_draft=draft)
+            target = Path(tmp) / 'dimensions.json'
+            teacher = Wrong()
+            with self.assertRaisesRegex(ValueError, 'Unknown universal-rule references'):
+                d.dimensions(SKILL, plan, target, teacher)
             self.assertEqual(teacher.n, 1)
-            self.assertTrue(target.exists())
-            self.assertEqual(result['dimensions'], 3)
-
-    def test_repair_rejects_stale_provenance_without_calling_api(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            plan = plan_at(tmp)
-            candidate = Stub().ask(instructions='',user='',schema={},
-                                   schema_name='skill_behavior_dimensions')
-            candidate['universal_requirements'] = ['nonexistent universal rule']
-            draft = Path(tmp)/'bad.json'
-            draft.write_text(json.dumps({'status':'rejected_unverified',
-                                         'candidate':candidate,'skill_sha256':'wrong'}))
-            teacher=Stub()
-            with self.assertRaisesRegex(ValueError, 'incompatible skill_sha256'):
-                d.dimensions(SKILL,plan,Path(tmp)/'dimensions.json',teacher,repair_draft=draft)
-            self.assertEqual(teacher.n,0)
-
-    def test_persistent_wrong_refs_do_not_publish_dimensions(self):
-        class AlwaysWrong(Stub):
-            def ask(self, **kwargs):
-                result=super().ask(**kwargs)
-                result['universal_requirements']=['not-an-R-id']
-                return result
-        with tempfile.TemporaryDirectory() as tmp:
-            plan=plan_at(tmp)
-            target=Path(tmp)/'dimensions.json'
-            teacher=AlwaysWrong()
-            with self.assertRaisesRegex(ValueError,'Unknown universal-rule references'):
-                d.dimensions(SKILL,plan,target,teacher)
-            self.assertEqual(teacher.n,2)
             self.assertFalse(target.exists())
-            self.assertEqual(len(list(Path(tmp).glob('dimensions.rejected-*.json'))),1)
+            rejected = json.loads((Path(tmp)/'dimensions.rejected.json').read_text())
+            self.assertEqual(rejected['status'], 'rejected_unverified')
+
+    def test_dimension_model_schema_has_no_generated_source_quote(self):
+        from skill2lora.stage31_teacher import DIMENSIONS_SCHEMA
+        dim_schema = DIMENSIONS_SCHEMA['properties']['dimensions']['items']
+        self.assertNotIn('source_quote', dim_schema['properties'])
+        self.assertIn('rule_ids', dim_schema['properties'])
 
     def test_quota_and_dimension_assignments(self):
         self.assertEqual(d.quota(50), {'normal':8,'paraphrase':8,'composition':8,

@@ -367,208 +367,74 @@ class StateMachineTests(unittest.TestCase):
                 self.manager.submit({**REQUEST, "api_keys": invalid})
             self.assertNotIn(str(invalid), str(ctx.exception))
 
-    def test_recovered_plan_is_validated_then_reapproved_without_model_call(self):
+    def test_existing_plan_import_requires_reapproval_but_no_paid_analysis(self):
         with tempfile.TemporaryDirectory() as d:
-            path = Path(d)
-            (path / "SKILL.md").write_text(SOURCE, encoding="utf8")
-            fake_stage(path, "plan")
-            plan = json.loads((path / "plan.json").read_text(encoding="utf8"))
-        job = self.manager.submit({**REQUEST, "existing_plan": plan})
+            root = Path(d)
+            (root / "SKILL.md").write_text(SOURCE, encoding="utf8")
+            fake_stage(root, "plan")
+            original_text = (root / "plan.json").read_text(encoding="utf8")
+        job = self.manager.submit({**REQUEST, "existing_plan_text": original_text})
         jid = job["job_id"]
         self.assertEqual(job["status"], "awaiting_plan_approval")
         self.assertEqual(job["completed_phases"], ["plan"])
         self.assertEqual(job["usage"]["calls"], 0)
+        self.assertEqual(
+            (self.manager._job(jid)["root"]/"plan.json").read_text(),
+            original_text)
         doc = self.manager.artifact(jid, "plan")
-        self.assertEqual(doc["data"], plan)
         self.manager.approve(jid, {
-            "phase":"plan", "sha256":doc["sha256"], "confirm":True})
+            "phase": "plan", "sha256": doc["sha256"], "confirm": True})
         wait_for(self.manager, jid, "awaiting_dimensions_approval")
-        with self.assertRaisesRegex(Stage31Error, "validation"):
-            self.manager.submit({**REQUEST, "existing_plan": {
-                **plan, "skill_sha256": "wrong"
-            }})
-
-    def test_import_rejected_dimensions_draft_with_exact_provenance(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "SKILL.md").write_text(SOURCE, encoding="utf8")
-            fake_stage(root, "plan")
-            plan = json.loads((root / "plan.json").read_text())
-        canonical = json.dumps(
-            plan, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
-        draft = {
-            "candidate":{"dimensions":[{"id":"D1", "source_quote":"invalid"}]},
-            "error":"Dimension D1 lacks literal source anchoring",
-            "status":"rejected_unverified",
-            "skill_sha256":sha256(SOURCE.encode("utf8")).hexdigest(),
-            "plan_sha256":sha256(canonical.encode("utf8")).hexdigest(),
-        }
-        jid = self.manager.submit({
-            **REQUEST, "existing_plan":plan, "existing_dimensions_draft":draft,
-        })["job_id"]
-        self.assertEqual(self.manager.status(jid)["usage"]["calls"], 0)
-        job = self.manager._job(jid)
-        self.assertEqual(
-            job["config"]["repair_dimensions_draft"], "dimensions.rejected-imported.json")
-        self.assertEqual(
-            (job["root"] / "plan.json").read_text(), canonical)
-        self.assertEqual(json.loads(
-            (job["root"] / "dimensions.rejected-imported.json").read_text()), draft)
-        with self.assertRaisesRegex(Stage31Error, "plan.json hash differs"):
+        broken = json.loads(original_text)
+        broken["skill_sha256"] = "wrong"
+        with self.assertRaisesRegex(Stage31Error, "does not match"):
             self.manager.submit({
-                **REQUEST, "existing_plan":plan,
-                "existing_dimensions_draft":{**draft, "plan_sha256":"wrong"},
-            })
-        with self.assertRaisesRegex(Stage31Error, "matching plan"):
-            self.manager.submit({**REQUEST, "existing_dimensions_draft":draft})
-
-    def test_exact_plan_bytes_preserve_draft_hash_on_recovery(self):
-        # Raw plan bytes can differ from the canonical JSON writer's output
-        # even when its semantic contents are identical. Preserve provenance.
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "SKILL.md").write_text(SOURCE, encoding="utf8")
-            fake_stage(root, "plan")
-            plan = json.loads((root / "plan.json").read_text())
-        raw = json.dumps(plan, ensure_ascii=False, indent=4) + "\n"
-        draft = {
-            "candidate": {"dimensions":[{"id":"D1","source_quote":"not in skill"}]},
-            "status":"rejected_unverified", "error":"source anchoring",
-            "skill_sha256":sha256(SOURCE.encode("utf8")).hexdigest(),
-            "plan_sha256":sha256(raw.encode("utf8")).hexdigest(),
-        }
-        recovered = self.manager.submit({
-            **REQUEST, "existing_plan_text":raw,
-            "existing_dimensions_draft":draft,
-        })
-        job = self.manager._job(recovered["job_id"])
-        self.assertEqual(recovered["status"], "awaiting_plan_approval")
-        self.assertEqual((job["root"] / "plan.json").read_text(), raw)
-        self.assertEqual(recovered["usage"]["calls"], 0)
-        with self.assertRaisesRegex(Stage31Error, "plan.json hash differs"):
-            self.manager.submit({
-                **REQUEST, "existing_plan":plan,
-                "existing_dimensions_draft":draft,
-            })
-        with self.assertRaisesRegex(Stage31Error, "SKILL.md hash differs"):
-            self.manager.submit({
-                **REQUEST, "existing_plan_text":raw,
-                "existing_dimensions_draft":{
-                    **draft, "skill_sha256":"bad-hash"
-                },
+                **REQUEST, "existing_plan_text": json.dumps(broken)
             })
 
-    def test_exported_plan_json_recovers_exact_original_hash(self):
-        # The prior browser/API export used different JSON whitespace and
-        # often had no terminal newline. The original stage3_data writer
-        # uses sorted keys, indent=2 and a newline. Recover ONLY when the
-        # canonical reconstruction exactly matches the archived draft hash.
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "SKILL.md").write_text(SOURCE, encoding="utf8")
-            fake_stage(root, "plan")
-            plan = json.loads((root / "plan.json").read_text())
-        previous_ui_export = json.dumps(plan, ensure_ascii=False, indent=2)
-        canonical = json.dumps(plan, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
-        self.assertNotEqual(
-            sha256(previous_ui_export.encode("utf8")).hexdigest(),
-            sha256(canonical.encode("utf8")).hexdigest())
-        draft = {
-            "status":"rejected_unverified", "error":"source anchoring",
-            "candidate":{"dimensions":[{"id":"D1", "source_quote":"invented"}]},
-            "skill_sha256":sha256(SOURCE.encode("utf8")).hexdigest(),
-            "plan_sha256":sha256(canonical.encode("utf8")).hexdigest(),
-        }
-        response = self.manager.submit({
-            **REQUEST, "existing_plan_text":previous_ui_export,
-            "existing_dimensions_draft":draft,
-        })
-        self.assertEqual(response["status"], "awaiting_plan_approval")
-        self.assertEqual(response["usage"]["calls"], 0)
-        root = self.manager._job(response["job_id"])["root"]
-        self.assertEqual((root / "plan.json").read_text(), canonical)
-
-    def test_hash_check_uses_normalized_skill_text(self):
-        # pathlib.read_text normalizes CRLF, as stage3_data.read_skill does.
-        # Hashing raw bytes instead breaks valid Windows-edited skill drafts.
-        crlf = SOURCE.replace("\n", "\r\n")
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "SKILL.md").write_text(crlf, encoding="utf8")
-            fake_stage(root, "plan")
-            plan = json.loads((root / "plan.json").read_text())
-            plan["skill_sha256"] = sha256(SOURCE.encode("utf8")).hexdigest()
-        raw = json.dumps(plan, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
-        draft = {
-            "candidate":{"dimensions":[{"id":"D1","source_quote":"no-match"}]},
-            "status":"rejected_unverified", "error":"bad anchor",
-            "skill_sha256":sha256(SOURCE.encode("utf8")).hexdigest(),
-            "plan_sha256":sha256(raw.encode("utf8")).hexdigest(),
-        }
-        created = self.manager.submit({
-            **REQUEST, "source":crlf, "existing_plan_text":raw,
-            "existing_dimensions_draft":draft,
-        })
-        self.assertEqual(created["status"], "awaiting_plan_approval")
-
-    def test_worker_passes_imported_draft_to_repair_function(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "config.json").write_text(json.dumps({
-                **validate_request(REQUEST),
-                "repair_dimensions_draft":"dimensions.rejected-imported.json",
-            }))
-            (root / "dimensions.rejected-imported.json").write_text(
-                json.dumps({"status":"rejected_unverified"}))
-            with patch(
-                "skill2lora.platform.stage31_worker.stage31_data.dimensions",
-                return_value={"dimensions":3},
-            ) as mocked:
-                from skill2lora.platform.stage31_worker import run_phase
-                class NoNetwork:
-                    def __init__(self,*args,**kwargs): pass
-                run_phase(root, "dimensions", teacher_factory=NoNetwork)
-                self.assertEqual(
-                    mocked.call_args.kwargs["repair_draft"],
-                    root / "dimensions.rejected-imported.json")
-
-    def test_failed_dimensions_can_be_retried_without_regenerating_plan(self):
-        invoked = {"plan":0, "dimensions":0}
-        def flaky(root, phase):
-            if phase in invoked:
-                invoked[phase] += 1
-            if phase == "dimensions" and invoked["dimensions"] == 1:
-                (root / "dimensions.rejected-4fa7f85281ff.json").write_text(
-                    json.dumps({"status":"rejected_unverified", "candidate":{},
-                                "error":"Dimension D1 lacks literal source anchoring"}))
-                raise RuntimeError("unanchored source quote")
-            fake_stage(root, phase)
-        retryable = Stage31Jobs(runner=flaky)
-        self.addCleanup(retryable.shutdown)
-        jid = retryable.submit(REQUEST)["job_id"]
-        wait_for(retryable, jid, "awaiting_plan_approval")
-        plan = retryable.artifact(jid, "plan")
-        retryable.approve(jid, {
-            "phase":"plan","sha256":plan["sha256"],"confirm":True})
-        wait_for(retryable, jid, "failed")
-        with self.assertRaisesRegex(Stage31Error, "billing acknowledgement"):
-            retryable.retry(jid, {})
-        self.assertEqual(retryable.status(jid)["completed_phases"], ["plan"])
-        new = retryable.retry(jid, {
-            "acknowledge_api_billing":True,
-            "reasoning_effort":"none",
-            "analysis_max_output_tokens":10000,
-        })
-        self.assertIn(new["status"], ("queued","running","awaiting_dimensions_approval"))
-        end = wait_for(retryable, jid, "awaiting_dimensions_approval")
-        self.assertEqual(invoked, {"plan":1,"dimensions":2})
-        self.assertEqual(end["completed_phases"], ["plan","dimensions"])
-        self.assertEqual(retryable._job(jid)["config"]["analysis_max_output_tokens"], 10000)
+    def test_review_edit_regrounds_quotes_and_requires_fresh_approval_hash(self):
+        jid = self.manager.submit(REQUEST)["job_id"]
+        wait_for(self.manager, jid, "awaiting_plan_approval")
+        plan = self.manager.artifact(jid, "plan")
+        self.manager.approve(jid, {
+            "phase": "plan", "sha256": plan["sha256"], "confirm": True})
+        wait_for(self.manager, jid, "awaiting_dimensions_approval")
+        original = self.manager.artifact(jid, "dimensions")
+        candidate = json.loads(json.dumps(original["data"]))
+        candidate["dimensions"][0]["values"][0]["description"] = "major"
+        candidate["dimensions"][0]["source_quote"] = "not in the source"
+        candidate["skill_sha256"] = "tampered"
+        candidate["review_warnings"] = ["user-supplied warning"]
+        edited = self.manager.edit_dimensions(jid, {
+            "sha256": original["sha256"], "data": candidate})
+        self.assertNotEqual(edited["sha256"], original["sha256"])
         self.assertEqual(
-            retryable._job(jid)["config"]["repair_dimensions_draft"],
-            "dimensions.rejected-4fa7f85281ff.json")
-        with self.assertRaisesRegex(Stage31Error, "Only a failed"):
-            retryable.retry(jid, {"acknowledge_api_billing":True})
+            edited["data"]["skill_sha256"], original["data"]["skill_sha256"])
+        self.assertIn(
+            edited["data"]["dimensions"][0]["source_quote"], SOURCE)
+        self.assertTrue(edited["data"]["human_edited"])
+        self.assertTrue(any("short value label" in x
+                            for x in edited["data"]["review_warnings"]))
+        self.assertNotIn("user-supplied warning", edited["data"]["review_warnings"])
+        self.assertEqual(
+            self.manager.status(jid)["status"], "awaiting_dimensions_approval")
+        with self.assertRaisesRegex(Stage31Error, "hash mismatch"):
+            self.manager.approve(jid, {
+                "phase":"dimensions", "sha256":original["sha256"], "confirm":True})
+        with self.assertRaisesRegex(Stage31Error, "changed"):
+            self.manager.edit_dimensions(jid, {
+                "sha256": original["sha256"], "data": candidate})
+        # Hard failures must not destroy the valid edit on disk.
+        invalid = json.loads(json.dumps(edited["data"]))
+        invalid["dimensions"][0]["rule_ids"] = ["R1000"]
+        with self.assertRaisesRegex(Stage31Error, "structural validation"):
+            self.manager.edit_dimensions(jid, {
+                "sha256":edited["sha256"], "data":invalid})
+        self.assertEqual(
+            self.manager.artifact(jid, "dimensions")["sha256"], edited["sha256"])
+        self.manager.approve(jid, {
+            "phase":"dimensions", "sha256":edited["sha256"], "confirm":True})
+        wait_for(self.manager, jid, "awaiting_scenarios_approval")
 
     def test_missing_key_denies_billed_submission(self):
         with patch.dict("os.environ", {}, clear=True):
@@ -622,35 +488,32 @@ class HttpTests(unittest.TestCase):
         with urlopen(req) as reply:
             return reply.status, json.load(reply)
 
-    def test_http_retry_requires_billing_acknowledgement(self):
-        called = {"dimensions":0}
-        def flaky(root, phase):
-            if phase == "dimensions":
-                called["dimensions"] += 1
-                if called["dimensions"] == 1:
-                    raise RuntimeError("malformed JSON")
-            fake_stage(root, phase)
-        manager = Stage31Jobs(runner=flaky)
-        # Use the mocked manager in the existing local HTTP server.
-        with patch("skill2lora.platform.api.STAGE31_MANAGER", manager):
-            try:
-                _, started = self.post("/v1/stage31-jobs", REQUEST)
-                jid = started["job_id"]
-                wait_for(manager, jid, "awaiting_plan_approval")
-                _, plan = self.get(f"/v1/stage31-jobs/{jid}/artifacts/plan")
-                self.post(f"/v1/stage31-jobs/{jid}/approve", {
-                    "phase":"plan", "sha256":plan["sha256"], "confirm":True})
-                wait_for(manager, jid, "failed")
-                with self.assertRaises(HTTPError) as response:
-                    self.post(f"/v1/stage31-jobs/{jid}/retry", {})
-                self.assertEqual(response.exception.code, 400)
-                code, _ = self.post(f"/v1/stage31-jobs/{jid}/retry", {
-                    "acknowledge_api_billing":True,
-                    "reasoning_effort":"none"})
-                self.assertEqual(code, 202)
-                wait_for(manager, jid, "awaiting_dimensions_approval")
-            finally:
-                manager.shutdown()
+    def test_http_dimensions_edit_requires_same_origin_and_review_gate(self):
+        _, created = self.post("/v1/stage31-jobs", REQUEST)
+        jid = created["job_id"]
+        wait_for(self.manager, jid, "awaiting_plan_approval")
+        original_plan = self.manager.artifact(jid, "plan")
+        # Cannot edit before dimensions are complete and ready for review.
+        with self.assertRaises(HTTPError) as premature:
+            self.post(f"/v1/stage31-jobs/{jid}/dimensions",
+                      {"sha256":"anything", "data":{}})
+        self.assertEqual(premature.exception.code, 400)
+        self.post(f"/v1/stage31-jobs/{jid}/approve", {
+            "phase":"plan", "sha256":original_plan["sha256"], "confirm":True})
+        wait_for(self.manager, jid, "awaiting_dimensions_approval")
+        artifact = self.manager.artifact(jid, "dimensions")
+        with self.assertRaises(HTTPError) as cross_origin:
+            self.post(f"/v1/stage31-jobs/{jid}/dimensions",
+                      {"sha256":artifact["sha256"], "data":artifact["data"]},
+                      headers={"Origin":"https://untrusted.example"})
+        self.assertEqual(cross_origin.exception.code, 403)
+        edited = artifact["data"]
+        edited["dimensions"][0]["values"][0]["description"] = "major"
+        status, returned = self.post(f"/v1/stage31-jobs/{jid}/dimensions", {
+            "sha256":artifact["sha256"], "data":edited})
+        self.assertEqual(status, 200)
+        self.assertTrue(returned["data"]["human_edited"])
+        self.assertEqual(returned["name"], "dimensions")
 
     def test_browser_approval_routes_and_origin_protection(self):
         with self.assertRaises(HTTPError) as bad:

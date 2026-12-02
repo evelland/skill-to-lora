@@ -82,14 +82,18 @@ Start `python -m skill2lora.platform.cli serve` after `pip install -e .` (previe
 The browser preview and tests **do not require PyTorch**: `python -m pip install -e .`.
 For local generation and training, use `python -m pip install -e ".[teacher]"` on Apple Silicon or supported Linux; on **Intel Macs** use `python -m pip install -e ".[teacher-intel]"` with Python 3.10–3.12. PyTorch stopped publishing official macOS Intel wheels after 2.2.2, so the Intel extra pins a compatible stack. CPU generation on Intel may be slow. Verify the environment with `uname -m` and `python --version`. See [generation integration](docs/GENERATION_INTEGRATION.md).
 
-## Stage 3.1 local compiler (stacked PR #6)
+## Stage 3.1 local compiler (experimental provider branch)
 
-The research-import PR adds the original Stage 3.1 analysis, dimensions, natural/counterfactual proposals, teacher/judge and screening code. The separate Stage 3.1 local compiler PR wires it to a **local-only** gated browser workflow: no prompts JSONL required, three SHA256-bound human approval gates (including the scenario-cost checkpoint), separate model routing, low-effort and per-phase token limits, cancellation, isolated phase workers and model-call accounting, and the existing data-review queue. This is experimental and uses paid cloud APIs only after explicit consent; Vercel remains static. See [Stage 3.1 local compiler instructions](docs/STAGE31_LOCAL_COMPILER.md).
+Stage 3.1 is now wired to a **local-only, BYOK, provider-selectable** workflow with
+three human approval gates: plan, dimensions, and scenarios. Approved plan rules
+supply source quotations deterministically; short dimension/value labels become
+review warnings rather than fatal model errors. At the dimensions gate, users
+can edit and revalidate JSON without another model call. The accumulated
+rejected-draft import and per-error retry paths have been removed.
 
-## OpenAI + DeepSeek model routing (stacked PR)
+DeepSeek and OpenAI are selectable per stage. Calls are explicitly authorized
+and budget-limited; the compiled training records remain **unapproved** until
+reviewed. Persistent batch jobs and automated LoRA training are future work.
+The hosted frontend cannot run this workflow.
 
-The Stage 3.1 provider PR adds per-stage OpenAI/DeepSeek model selection and
-bring-your-own API keys entered through masked localhost-only fields, with
-credentials kept out of job artifacts and Git. Provider-specific structured
-output request handling preserves the original research data contract.
-See [provider setup and security boundaries](docs/STAGE31_LOCAL_COMPILER.md).
+See [the current Stage 3.1 compiler guide](docs/STAGE31_LOCAL_COMPILER.md).
