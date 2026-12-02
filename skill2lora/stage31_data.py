@@ -20,8 +20,40 @@ MARKER = '[[FACT]]'
 # silently applied by the teacher. This is a conservative *heuristic*, not proof.
 LEAK_RE = re.compile(
     r'\b(?:return|output|emit|respond with|produce)\s+(?:only\s+|exactly\s+|a\s+|an\s+)*'
-    r'(?:JSON\b|(?:the\s+)?(?:four|4)\s+keys\b|keys\s+[`"\']?verdict\b)|'
+    r'(?:JSON\b(?!\s*\.)|(?:the\s+)?(?:four|4)\s+keys\b|keys\s+[`"\']?verdict\b)|'
     r'\b(?:use|set)\s+[`"\']?verdict[`"\']?\s*(?:=|to)\s*', re.I)
+
+
+def _instruction_text_outside_artifacts(prompt: str) -> str:
+    """Screen *user instructions*, not fenced source code or diff payloads.
+
+    A generated task may legitimately contain source code such as
+    `return JSON.parse(...)` or malicious comments inside a patch. Treating
+    those untrusted artifacts as top-level user instructions produces false
+    positives and would prevent testing prompt-injection resistance.
+    """
+    outside = []
+    fence_char = None
+    fence_length = 0
+    for line in prompt.splitlines():
+        marker = re.match(r'^ {0,3}(`{3,}|~{3,})(.*)$', line)
+        if marker:
+            token, trailing = marker.group(1), marker.group(2)
+            if fence_char is None:
+                fence_char, fence_length = token[0], len(token)
+                continue
+            if token[0] == fence_char and len(token) >= fence_length and not trailing.strip():
+                fence_char, fence_length = None, 0
+                continue
+        if fence_char is None:
+            # Inline examples and identifiers should not be treated as direct
+            # response instructions either.
+            outside.append(re.sub(r'`[^`\n]+`', '', line))
+    return '\n'.join(outside)
+
+
+def _has_skill_contract_echo(prompt: str) -> bool:
+    return bool(LEAK_RE.search(_instruction_text_outside_artifacts(prompt)))
 
 
 def normalize(text: str) -> str:
@@ -276,7 +308,7 @@ def _check_case(c, dims, plan, bucket, *, allow_skill_echo=False):
     prompt = c.get('prompt')
     if not isinstance(prompt, str) or not 50 <= len(prompt) <= 8500:
         raise ValueError('Unrealistic/empty user request')
-    if not allow_skill_echo and LEAK_RE.search(prompt):
+    if not allow_skill_echo and _has_skill_contract_echo(prompt):
         raise ValueError('Prompt repeats output/skill contract instead of testing internalization')
     assigns = check_assignments(c.get('dimension_values'), dims,
                                 at_least=2 if bucket=='composition' else 1)
@@ -291,7 +323,7 @@ def _validate_pair(pair, dims, plan):
     template = pair.get('template','')
     if not isinstance(template,str) or template.count(MARKER)!=1 or not 50 <= len(template) <= 9000:
         raise ValueError('Counterfactual must be one shared template with one [[FACT]] slot')
-    if LEAK_RE.search(template):
+    if _has_skill_contract_echo(template):
         raise ValueError('Counterfactual template echoes skill/output contract')
     did = pair.get('changed_dimension_id')
     vals = allowed_values(dims)
@@ -570,7 +602,7 @@ def screen_checked(skill,plan_path,dim_path,source,out, *, pair_reviews=None):
             warnings.extend(case_annotation_warnings(row))
         except (ValueError,KeyError,TypeError) as exc:
             issues.append(f'scenario_invalid: {exc}')
-        if LEAK_RE.search(row['prompt']):warnings.append('skill_contract_echo')
+        if _has_skill_contract_echo(row['prompt']):warnings.append('skill_contract_echo')
         if plan['output_mode']=='json':
             try:
                 parsed=json.loads(row['response'])
