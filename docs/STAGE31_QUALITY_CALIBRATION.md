@@ -49,6 +49,51 @@ Human review notes now reject obvious repeated-character/filler placeholders.
 That validation is a low-bar safeguard, not an automatic assessment that the
 review was thoughtful or accurate.
 
+## Fast iteration without writing review comments
+
+Human line-by-line comments are **not required** to debug or compare compiler
+revisions. Stage 3.1 now has a free, fully offline report:
+
+```bash
+ROOT="$HOME/.skill2lora/stage31-jobs/<job-id>"
+python -m skill2lora.quality_report "$ROOT/screened.jsonl" \
+  --json-out "$ROOT/diagnostics-v1.json" \
+  --md-out "$ROOT/diagnostics-v1.md"
+```
+
+The local web workbench also offers **diagnostic snapshot.jsonl** on the
+`data/` tab as soon as candidates are loaded, even if nobody has reviewed
+any of them. That export **resets approval flags** and is explicitly marked
+`unreviewed_for_debugging_only`. The existing reviewed-data export and
+human approval gate are unchanged.
+
+The report groups recurring screen failures, verifier outcomes, cited rule
+IDs, category coverage, missing critical-violation flags, placeholder approval
+notes, and linked counterfactual examples. The priority queue reduces repeated
+inspection of both members of a pair. It does not classify the real-world
+correctness of generated answers.
+
+For a future, separately authorized run on the same exact task prompts:
+
+```bash
+python -m skill2lora.quality_report new-review.jsonl \
+  --baseline original-review.jsonl \
+  --md-out comparison-v2.md
+```
+
+The comparison keys on **byte-identical prompts** and separates
+*same-answer* judgment flips (primarily verifier calibration) from
+*different-answer* flips (generator and verifier both potentially changed).
+The report does **not** equate a higher machine pass rate with actual quality.
+No paid calls are made by either command.
+
+For rapid development, triage high-priority patterns first, fix the code or
+prompt, and rerun offline tests. If semantic correctness is genuinely
+ambiguous, request a **small targeted spot-check**, not 20 written comments.
+The only unavoidable per-example human signoff is for examples you actually
+intend to release as **training labels**; diagnostic snapshots must never
+be treated as approved datasets.
+
 ## Calibration protocol
 
 1. Keep the original pilot `review.jsonl`, source/plan/dimension digests,
