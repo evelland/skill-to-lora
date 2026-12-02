@@ -76,6 +76,7 @@ class LearningBlueprintTests(unittest.TestCase):
         second=choose_coverage_focus(plan,dims,seen,"normal")
         self.assertNotEqual(first["dimension_values"],second["dimension_values"])
         self.assertNotIn("R1",second["rule_ids"])
+        self.assertIn("R4",second["rule_ids"])  # No axis mapped this requirement.
         self.assertEqual(second["status"],"requested_semantic_coverage_unverified")
 
     def test_composition_prioritizes_unseen_cross_axis_interactions(self):
