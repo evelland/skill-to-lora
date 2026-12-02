@@ -114,6 +114,22 @@ class ProviderTests(unittest.TestCase):
                 model.ask(instructions="system", user="task",
                           schema=SCHEMA, schema_name="reply")
 
+    def test_incomplete_response_preserves_reported_usage(self):
+        incomplete = {
+            **RESULT,
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "usage": {"input_tokens": 1000, "output_tokens": 3000,
+                      "total_tokens": 4000},
+        }
+        model = ProviderTeacher(
+            "deepseek", "deepseek-v4-pro", effort="low",
+            transport=lambda _: incomplete)
+        with self.assertRaisesRegex(TeacherError, "max_output_tokens"):
+            model.ask(instructions="plan", user="skill",
+                      schema=SCHEMA, schema_name="skill_analysis")
+        self.assertEqual(model.last_usage["total_tokens"], 4000)
+
     def test_incomplete_response_is_rejected(self):
         bad = {**RESULT, "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}
         model = ProviderTeacher("deepseek", "deepseek-flash", transport=lambda _: bad)

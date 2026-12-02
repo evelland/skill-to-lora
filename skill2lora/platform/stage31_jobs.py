@@ -77,11 +77,16 @@ def validate_request(payload: dict) -> dict:
     max_output = payload.get("max_output_tokens", 3000)
     if isinstance(max_output, bool) or not isinstance(max_output, int) or not 1000 <= max_output <= 6000:
         raise Stage31Error("max_output_tokens must be between 1,000 and 6,000")
+    analysis_output = payload.get("analysis_max_output_tokens", 8000)
+    if (isinstance(analysis_output, bool) or not isinstance(analysis_output, int)
+            or not 3000 <= analysis_output <= 12000):
+        raise Stage31Error("analysis_max_output_tokens must be between 3,000 and 12,000")
     return {"teacher_model": teacher, "judge_model": judge,
             "analysis_model": analysis, "scenario_model": scenario,
             **providers, "reasoning_effort": effort,
             "count": count, "max_api_calls": calls,
             "max_total_tokens": token_limit, "max_output_tokens": max_output,
+            "analysis_max_output_tokens": analysis_output,
             "source": req.source}
 
 

@@ -90,10 +90,12 @@
             <input id="stage31-calls" type="number" min="20" max="120" value="72" aria-label="Maximum model-level calls">
             <label class="field-label" for="stage31-tokens">reported token ceiling</label>
             <input id="stage31-tokens" type="number" min="15000" max="500000" step="5000" value="80000" aria-label="Reported token ceiling">
+            <label class="field-label" for="stage31-analysis-output">plan / dimensions output</label>
+            <input id="stage31-analysis-output" type="number" min="3000" max="12000" step="1000" value="8000" aria-label="Maximum output tokens for plan and dimensions">
             <label class="field-label" for="stage31-effort">reasoning</label>
-            <select id="stage31-effort" aria-label="Reasoning effort"><option value="none">none (DeepSeek fast)</option><option value="low" selected>low</option><option value="medium">medium</option></select>
+            <select id="stage31-effort" aria-label="Reasoning effort"><option value="none" selected>none (DeepSeek fast)</option><option value="low">low</option><option value="medium">medium</option></select>
           </div>
-          <p class="verifier-note">Default route: DeepSeek Pro for skill analysis, DeepSeek Flash for bulk scenarios and demonstrations, and OpenAI Luna for first-pass cross-provider verification. Model IDs must be available on your accounts. Verification quality must be calibrated against human review.</p>
+          <p class="verifier-note">The plan/dimensions output allowance defaults to 8,000 tokens, separately from the smaller limits for bulk examples. DeepSeek reasoning defaults to none to reduce truncation. The overall reported-token ceiling still applies, but paid, incomplete calls may consume tokens. Model availability and verification quality must be checked before training.</p>
           <div class="generation-controls">
             <label class="field-label" for="stage31-openai-key">OpenAI API key</label>
             <input id="stage31-openai-key" type="password" autocomplete="off" spellcheck="false" placeholder="optional if configured on server" aria-label="OpenAI API key">

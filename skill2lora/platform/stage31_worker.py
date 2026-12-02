@@ -18,7 +18,7 @@ PHASES = ("plan", "dimensions", "scenarios", "demonstrations",
 # Bound response and reasoning token usage by task. Limits must accommodate
 # structured JSON; failures remain visible rather than silently retried.
 PHASE_OUTPUT_CAPS = {
-    "plan": 3500, "dimensions": 3500, "scenarios": 3500,
+    "plan": 12000, "dimensions": 12000, "scenarios": 3500,
     "demonstrations": 1800, "verification": 1200,
     "pair_review": 1400,
 }
@@ -37,7 +37,10 @@ class BudgetedTeacher:
         self._ledger = ledger
         self._config = config
         self._phase = phase
-        cap = min(config["max_output_tokens"], PHASE_OUTPUT_CAPS.get(phase, 3000))
+        requested_limit = (config.get("analysis_max_output_tokens", 8000)
+                           if phase in ("plan", "dimensions")
+                           else config["max_output_tokens"])
+        cap = min(requested_limit, PHASE_OUTPUT_CAPS.get(phase, 3000))
         self._output_cap = cap
         self._teacher = transport_factory(
             provider=provider, model=model,
@@ -53,24 +56,37 @@ class BudgetedTeacher:
         # Reserve one call before submitting, so failed requests aren't free retries.
         counts["calls"] += 1
         self._ledger.write_text(json.dumps(counts), encoding="utf8")
-        result = self._teacher.ask(**kwargs)
+        try:
+            result = self._teacher.ask(**kwargs)
+        except Exception:
+            # Incomplete, invalid, and rejected completions can still be billed.
+            # The provider must publish response usage *before* parsing its body.
+            self._record_usage(counts)
+            raise
+        self._record_usage(counts)
+        if counts["reported_tokens"] > self._config["max_total_tokens"]:
+            raise RuntimeError("Stage 3.1 token allowance exceeded by the completed request")
+        return result
+
+    def _record_usage(self, counts: dict):
         self.last_usage = dict(self._teacher.last_usage)
         usage = self.last_usage
+        if not usage:
+            counts["unreported_calls"] = counts.get("unreported_calls", 0) + 1
         reported = usage.get("total_tokens")
         if not isinstance(reported, int):
             reported = (usage.get("input_tokens", 0) or 0) + (usage.get("output_tokens", 0) or 0)
         if not isinstance(reported, int) or reported < 0:
-            raise RuntimeError("Invalid token usage reported by teacher")
+            counts["unreported_calls"] = counts.get("unreported_calls", 0) + 1
+            reported = 0
         counts["reported_tokens"] += reported
         by_model = counts.setdefault("by_model", {})
-        totals = by_model.setdefault(self.model, {"calls": 0, "input_tokens": 0, "output_tokens": 0})
+        totals = by_model.setdefault(
+            self.model, {"calls": 0, "input_tokens": 0, "output_tokens": 0})
         totals["calls"] += 1
         totals["input_tokens"] += usage.get("input_tokens", 0) or 0
         totals["output_tokens"] += usage.get("output_tokens", 0) or 0
         self._ledger.write_text(json.dumps(counts), encoding="utf8")
-        if counts["reported_tokens"] > self._config["max_total_tokens"]:
-            raise RuntimeError("Stage 3.1 token allowance exceeded by the completed request")
-        return result
 
 
 def run_phase(root: Path, phase: str, teacher_factory=BudgetedTeacher) -> dict:

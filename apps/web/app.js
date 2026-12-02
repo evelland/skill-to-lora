@@ -412,6 +412,7 @@
         count: Number($('stage31-count').value),
         max_api_calls: Number($('stage31-calls').value),
         max_total_tokens: Number($('stage31-tokens').value),
+        analysis_max_output_tokens: Number($('stage31-analysis-output').value),
         acknowledge_api_billing: $('stage31-consent').checked
       };
       // The user must explicitly click; no automatic requests or auto-approval.

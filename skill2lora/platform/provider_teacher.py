@@ -113,6 +113,8 @@ class ProviderTeacher:
                     ) from None
         if not isinstance(result, dict):
             raise TeacherError("Provider returned an invalid response")
+        # Preserve chargeable token counts even when generation is incomplete.
+        self.last_usage = result.get("usage") or {}
         output = _extract_text(result)
         try:
             parsed = json.loads(output)
@@ -120,5 +122,4 @@ class ProviderTeacher:
             raise TeacherError("Provider returned invalid JSON") from None
         if not isinstance(parsed, dict):
             raise TeacherError("Provider returned a non-object JSON response")
-        self.last_usage = result.get("usage") or {}
         return parsed

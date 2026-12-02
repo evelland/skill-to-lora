@@ -115,6 +115,8 @@ class BudgetTests(unittest.TestCase):
             {"judge_model": "test-teacher"}, {"count": 12},
             {"teacher_model": "test teacher"}, {"max_api_calls": 1000},
             {"max_total_tokens": 0}, {"kind": "harness"},
+            {"analysis_max_output_tokens": 15000},
+            {"analysis_max_output_tokens": True},
             {"analysis_provider": "untrusted-url"}, {"scenario_provider": ""},
             {"reasoning_effort": "ultra"},
         ]:
@@ -147,7 +149,52 @@ class BudgetTests(unittest.TestCase):
                     "calls": 2, "input_tokens": 80, "output_tokens": 60}}
             })
             self.assertEqual(worker._teacher.effort, "low")
-            self.assertEqual(worker._teacher.max_output_tokens, 3500)
+            self.assertEqual(worker._teacher.max_output_tokens, 8000)
+
+    def test_plan_has_separate_output_budget_from_bulk_generation(self):
+        class FakeRemote:
+            def __init__(self, provider, model, effort, max_output_tokens):
+                self.max_output_tokens = max_output_tokens
+                self.last_usage = {}
+            def ask(self, **kwargs):
+                return {"ok": True}
+        with tempfile.TemporaryDirectory() as d:
+            ledger = Path(d) / "calls.json"
+            ledger.write_text(json.dumps({"calls": 0, "reported_tokens": 0}))
+            config = {
+                "max_api_calls": 8, "max_total_tokens": 40000,
+                "max_output_tokens": 3000, "analysis_max_output_tokens": 9000,
+            }
+            planning = BudgetedTeacher(
+                "plan-model", config, ledger, FakeRemote, phase="plan")
+            examples = BudgetedTeacher(
+                "bulk-model", config, ledger, FakeRemote, phase="demonstrations")
+            self.assertEqual(planning._teacher.max_output_tokens, 9000)
+            self.assertEqual(examples._teacher.max_output_tokens, 1800)
+
+    def test_incomplete_response_usage_is_charged_to_ledger(self):
+        class Incomplete:
+            def __init__(self, provider, model, effort, max_output_tokens):
+                self.last_usage = {}
+            def ask(self, **kwargs):
+                self.last_usage = {"total_tokens": 4130,
+                                   "input_tokens": 1130, "output_tokens": 3000}
+                raise RuntimeError("Response did not complete: max_output_tokens")
+        with tempfile.TemporaryDirectory() as d:
+            ledger = Path(d) / "calls.json"
+            ledger.write_text(json.dumps({"calls": 0, "reported_tokens": 0}))
+            config = {"max_api_calls": 2, "max_total_tokens": 12000,
+                      "max_output_tokens": 3000,
+                      "analysis_max_output_tokens": 8000}
+            worker = BudgetedTeacher(
+                "reasoner", config, ledger, Incomplete,
+                phase="plan", provider="deepseek")
+            with self.assertRaisesRegex(RuntimeError, "max_output_tokens"):
+                worker.ask(instructions="analyze", user="skill")
+            usage = json.loads(ledger.read_text())
+            self.assertEqual(usage["calls"], 1)
+            self.assertEqual(usage["reported_tokens"], 4130)
+            self.assertEqual(usage["by_model"]["deepseek:reasoner"]["output_tokens"], 3000)
 
     def test_phase_models_are_distinct(self):
         used = []

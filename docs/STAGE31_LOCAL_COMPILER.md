@@ -124,3 +124,23 @@ python -m unittest discover -s tests -p 'test_stage31_platform.py' -v
 ```
 
 CI and mocked integration tests require no API key or PyTorch. They exercise the three approval gates, SHA mismatches, API host/origin restrictions, cancellation, per-role model routing, failure handling, call limits, and screened-data handoff. **Real paid cloud-model output has not been validated in CI**. Perform a controlled live pilot separately before considering PR #6 production-ready.
+
+## Incomplete plan output / `max_output_tokens`
+
+The original 3,000-token default was too small for some full-skill analyses,
+especially when a thinking model spends its output allowance on reasoning.
+On the fixed provider branch, **plan and dimensions have an independent
+8,000-token default** (editable from 3,000–12,000), while demonstrations and
+other high-volume phases retain their smaller cost-sensitive per-call caps.
+
+For a first DeepSeek V4 Pro pilot, use `reasoning = none`, the default.
+That turns off its thinking mode to leave output space for the strict JSON
+plan. If extraction requires reasoning, experiment with `low` and a larger
+analysis-only allowance. These settings **cannot resume a failed job**.
+Stop/restart the local server after pulling the fix and launch a new job.
+
+The worker now records provider-reported usage even when a response is
+`incomplete`, because unsuccessful completions can still incur charges.
+No retry is automatically made after such a failure; increasing budgets and
+retrying remains an explicit user decision. The total-token ceiling is still
+a **stop condition** rather than a guaranteed dollar limit.
