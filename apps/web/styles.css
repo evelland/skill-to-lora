@@ -70,6 +70,14 @@ select { appearance: none; background: var(--panel) url("data:image/svg+xml,%3Cs
 .button-text { border-color: transparent; }
 .runline #submit { margin-left: auto; }
 .form-error { background: #171717; color: var(--ink); border-left: 2px solid var(--white); padding: 11px 15px; margin-top: 15px; }
+/* Local generation adapter. Matches the rest of the terminal workspace. */
+.generation-panel { border: 1px solid var(--line); margin-top: 25px; background: var(--panel); }
+.generation-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 18px; }
+.generation-controls #prompts-count { margin-right: auto; }
+.generation-controls #teacher-model { min-width: 210px; flex: 1 1 240px; background: var(--bg); border: 1px solid var(--line); min-height: 38px; padding: 9px 12px; color: var(--ink); }
+.generation-controls #teacher-device { min-width: 80px; }
+.generation-footer { padding: 8px 18px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid var(--line-soft); }
+.generation-footer .tiny-meta { overflow-wrap: anywhere; }
 .results-card { margin-top: 24px; }
 #plan-summary { padding: 14px 18px 0; }
 .results-card dl { margin: 0; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; }
@@ -152,4 +160,10 @@ footer { display: flex; justify-content: space-between; border-top: 1px solid va
 }
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
+}
+
+@media (max-width: 620px) {
+  .generation-controls #teacher-model { min-width: 0; flex-basis: 100%; }
+  .generation-controls #start-generation { flex: 1 1 100%; }
+  .generation-footer { flex-wrap: wrap; }
 }

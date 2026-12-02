@@ -7,7 +7,8 @@ Pipeline: deterministic known-answer synthetic inbox messages → Qwen2.5-0.5B L
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e .
+# Intel Mac: python -m pip install -e ".[teacher-intel]"
+# Apple Silicon/Linux: python -m pip install -e ".[teacher]"
 python -m unittest discover -s tests -v
 python -m skill2lora generate-demo
 python -m skill2lora train --device auto --steps 60

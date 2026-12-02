@@ -4,7 +4,7 @@
 
 Skill-to-LoRA is a senior-design research platform for compiling a human-readable description of an agent's desired behavior into tested examples and, when justified by evidence, a smaller specialist model. The intended experience is: **describe → demonstrate → verify → specialize → evaluate → deliver**.
 
-> **Project status:** The original, working synthetic inbox-triage LoRA demo is preserved. A new **local, no-model-call website/API/CLI preview** is available. Stage 2–3.1 teacher-generation and 3B fine-tuning research was developed in a separate local working copy and **is not in this GitHub repository yet**. Weight-space programming, hosted jobs, and end-user delivery are proposed workstreams, not implemented features.
+> **Project status:** The original, working synthetic inbox-triage LoRA demo is preserved. A local website/API/CLI preview and **bounded local teacher-generation job bridge** are available. Stage 2–3.1 teacher-generation and 3B fine-tuning research was developed in a separate local working copy and **is not in this GitHub repository yet**. Weight-space programming, hosted jobs, and end-user delivery are proposed workstreams, not implemented features.
 
 ## Explore the platform locally
 
@@ -20,7 +20,7 @@ python -m skill2lora.platform.cli serve
 python -m unittest discover -s tests -v
 ```
 
-The preview **only** inspects input and prints a proposed sequence of steps. It does not generate a dataset, invoke a teacher, fine-tune a model, or deploy an agent.
+The **plan preview** only inspects input and proposes steps; a separate explicit `generate` action can run local teacher distillation when model dependencies are installed. Neither action trains or deploys an agent.
 
 ## Repository map
 
@@ -49,7 +49,9 @@ The original demo trains a Qwen2.5-0.5B-Instruct adapter on deterministic, **syn
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e .
+# Install the project and the model dependencies:
+# Intel Mac (uname -m prints x86_64): python -m pip install -e ".[teacher-intel]"
+# Apple Silicon/Linux:             python -m pip install -e ".[teacher]"
 python -m unittest discover -s tests -v
 python -m skill2lora generate-demo
 python -m skill2lora train --device auto --steps 60
@@ -70,3 +72,12 @@ The full unattended runner remains `bash scripts/demo.sh` (macOS users may launc
 ## Research criterion
 
 **A specialist is only useful when it competes with good baselines on independent tasks.** Compare full-skill prompting, compact prompting/scripts, untuned small models, LoRA, and experimental weight edits where available. Measure actual task outcomes, error/regression rate, cost/latency (including amortized training cost) and transfer to unseen cases. Teacher-produced labels are **candidates**, not truth; human review or independently justified validation is required. Negative results count.
+
+## Local website → teacher demonstrations
+
+Start `python -m skill2lora.platform.cli serve` after `pip install -e .` (preview only) or installing a `teacher` extra (model generation), then import a skill and `examples/inbox-triage-prompts.jsonl` in the `skill` tab. The `generate` action invokes the existing `core.distill` code on your own machine, polls the job, and opens unverified candidates in `data`. The hosted Vercel frontend does **not** run generation. See [docs/GENERATION_INTEGRATION.md](docs/GENERATION_INTEGRATION.md).
+
+## Dependency profiles
+
+The browser preview and tests **do not require PyTorch**: `python -m pip install -e .`.
+For local generation and training, use `python -m pip install -e ".[teacher]"` on Apple Silicon or supported Linux; on **Intel Macs** use `python -m pip install -e ".[teacher-intel]"` with Python 3.10–3.12. PyTorch stopped publishing official macOS Intel wheels after 2.2.2, so the Intel extra pins a compatible stack. CPU generation on Intel may be slow. Verify the environment with `uname -m` and `python --version`. See [generation integration](docs/GENERATION_INTEGRATION.md).

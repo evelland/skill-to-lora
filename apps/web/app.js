@@ -1,15 +1,16 @@
-/* Skill-to-LoRA front-end preview. All input stays in memory.
- * On localhost, use the Python preview API. On Vercel, build a dry-run plan
- * entirely in the browser. Neither path calls a model, trains, or deploys.
+/* Skill-to-LoRA workbench. Vercel serves static assets.
+ * A localhost-only Python worker can create unverified teacher demonstrations.
+ * No training, semantic verification, or public job service is implemented.
  */
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
   const sections = ['define', 'review', 'pipeline'];
-  const current = { kind: 'skill', plan: null, records: [], selected: 0 };
+  const current = { kind: 'skill', plan: null, records: [], selected: 0, prompts: [], generated: [], workerReady: false, running: false };
   const MAX_CHARS = 80000;
   const MAX_JSONL_BYTES = 5_000_000;
   const MAX_EXAMPLES = 250;
+  const MAX_GENERATION_PROMPTS = 64;
   const PLAN_STEPS = [
     ['specify', 'Review intended behavior'],
     ['generate', 'Generate diverse demonstrations'],
@@ -61,6 +62,7 @@
       ? 'My agent receives support tickets and checks them against our policy.\nIt can draft replies, but must escalate billing disputes to a person.'
       : '# My specialist\nDescribe when to use the skill, how to handle exceptions, and what output is expected.';
     invalidatePlan();
+    updateGenerateButton();
   }
   document.querySelectorAll('[data-kind]').forEach((button) => {
     button.addEventListener('click', () => pickKind(button.dataset.kind));
@@ -188,6 +190,96 @@
     if (current.plan) downloadFile('skill-preview.json', JSON.stringify(current.plan,null,2) + '\n', 'application/json');
   });
 
+  // Local-only worker discovery: public Vercel never starts unauthenticated model jobs.
+  const IS_LOCAL = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  function status(message) { $('generation-status').textContent = message; }
+  function updateGenerateButton() {
+    $('start-generation').disabled = !current.workerReady || current.running ||
+      current.kind !== 'skill' || !$('source-editor').value.trim() || !current.prompts.length;
+  }
+  async function checkWorker() {
+    if (!IS_LOCAL) { $('worker-state').textContent = 'offline'; status('Connect a protected worker to enable generation on Vercel.'); return; }
+    try {
+      const result = await fetch('/health', {cache:'no-store'});
+      const json = await result.json();
+      if (!result.ok || json.mode !== 'local_preview') throw new Error('Worker unavailable');
+      current.workerReady = true;
+      $('worker-state').textContent = 'localhost · ready';
+      status('Load prompts.jsonl and generate with the local teacher.');
+    } catch (_) { $('worker-state').textContent = 'offline'; status('Start: python -m skill2lora.platform.cli serve'); }
+    updateGenerateButton();
+  }
+  checkWorker();
+  $('source-editor').addEventListener('input', updateGenerateButton);
+  $('choose-prompts').addEventListener('click', () => $('prompts-file').click());
+  $('prompts-file').addEventListener('change', async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    try {
+      if (file.size > 150000) throw new Error('Prompt file too large.');
+      const lines = (await file.text()).split(/\r?\n/).filter((line) => line.trim());
+      if (!lines.length || lines.length > MAX_GENERATION_PROMPTS) throw new Error('Use 1–64 prompts.');
+      const records = lines.map((line, index) => {
+        let row;
+        try { row = JSON.parse(line); } catch (_) { throw new Error('Invalid JSONL at line ' + (index+1)); }
+        if (!row || typeof row.prompt !== 'string' || !row.prompt.trim() || row.prompt.length > 5000) {
+          throw new Error('Prompt ' + (index+1) + ' must be a nonempty string (up to 5,000 chars).');
+        }
+        const id = row.id ?? `candidate-${index+1}`;
+        if (typeof id !== 'string' || !id.trim()) throw new Error('IDs must be strings.');
+        return {id, prompt:row.prompt};
+      });
+      if (new Set(records.map(r => r.id)).size !== records.length) throw new Error('Duplicate prompt IDs.');
+      current.prompts = records;
+      $('prompts-count').textContent = `${records.length} prompts`;
+      status('Prompts loaded. Generation is model-backed and may take time.');
+      setError('input-error','');
+    } catch (error) { current.prompts = []; $('prompts-count').textContent = '0 prompts'; setError('input-error', error.message); }
+    updateGenerateButton();
+  });
+  function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+  async function readJson(response) {
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.detail || payload.error || `HTTP ${response.status}`);
+    return payload;
+  }
+  $('start-generation').addEventListener('click', async () => {
+    if (!current.workerReady || current.running) return;
+    current.running = true;
+    updateGenerateButton();
+    current.generated = [];
+    $('download-raw').disabled = true;
+    try {
+      const body = {source: $('source-editor').value, kind: current.kind,
+        prompts: current.prompts, model: $('teacher-model').value.trim(),
+        device: $('teacher-device').value, max_new_tokens: 256};
+      status(`Submitting ${body.prompts.length} prompts…`);
+      const accepted = await readJson(await fetch('/v1/generation-jobs', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body:JSON.stringify(body)}));
+      status('Job ' + accepted.job_id.slice(0,8) + ' queued.');
+      let job = accepted;
+      for (let tries=0; tries < 600; tries++) {
+        if (job.status === 'completed' || job.status === 'failed') break;
+        await wait(1400);
+        job = await readJson(await fetch('/v1/generation-jobs/' + encodeURIComponent(accepted.job_id), {cache:'no-store'}));
+        status(`Job ${accepted.job_id.slice(0,8)} · ${job.status}`);
+      }
+      if (job.status === 'failed') throw new Error(job.error || 'Generation failed.');
+      if (job.status !== 'completed') throw new Error('Job still running. Check the local worker; restart the UI only after the job completes.');
+      const data = await readJson(await fetch('/v1/generation-jobs/' + encodeURIComponent(accepted.job_id) + '/candidates'));
+      installCandidates(data.rows);
+      current.generated = data.rows;
+      $('download-raw').disabled = false;
+      status(`${data.rows.length} teacher candidates generated · unverified · imported into data/`);
+      location.hash = '#review';
+    } catch (error) { setError('input-error', error.message); status('Generation error; see the skill tab.'); }
+    finally { current.running = false; updateGenerateButton(); }
+  });
+  $('download-raw').addEventListener('click', () => {
+    if (current.generated.length) downloadFile('unverified.jsonl',
+      current.generated.map(row => JSON.stringify(row)).join('\n') + '\n','application/x-ndjson');
+  });
+
   const verdict = (row) => row.human_review && row.human_review.note && row.human_review.note.trim().length >= 16;
   function isFlagged(row) { return row.verifier?.passed !== true || row.quality_screen?.passed === false; }
   function isApproved(row) { return verdict(row) && row.human_review.approved === true; }
@@ -254,31 +346,39 @@
       const lines = input.split(/\r?\n/).filter((line) => line.trim());
       if (!lines.length || lines.length > MAX_EXAMPLES) throw new Error('Import 1–250 example records per review session.');
       const rows = lines.map((line, index) => {
-        let obj;
-        try { obj = JSON.parse(line); } catch (_) { throw new Error('Invalid JSONL on line ' + (index+1)); }
-        if (!obj || typeof obj !== 'object' || Array.isArray(obj) ||
-            typeof obj.prompt !== 'string' || !obj.prompt.trim() ||
-            typeof obj.response !== 'string' || !obj.response.trim()) {
-          throw new Error(`Example ${index+1} must have nonempty prompt and response strings.`);
-        }
-        if (obj.human_review && (typeof obj.human_review !== 'object' || Array.isArray(obj.human_review))) throw new Error(`Invalid human_review in example ${index+1}`);
-        if (obj.human_review && 'note' in obj.human_review && typeof obj.human_review.note !== 'string') throw new Error(`Invalid review note in example ${index+1}`);
-        if (obj.human_review?.approved === true &&
-            (obj.verifier?.passed !== true || obj.quality_screen?.passed === false)) {
-          throw new Error(`Example ${index+1} is marked approved despite a missing/failed verifier or failed quality screen.`);
-        }
-        return { ...obj, id: obj.id ?? `candidate-${index+1}`,
-          human_review: {approved: obj.human_review?.approved === true, note: obj.human_review?.note || ''}};
+        try { return JSON.parse(line); }
+        catch (_) { throw new Error('Invalid JSONL on line ' + (index+1)); }
       });
-      const ids = rows.map((r) => String(r.id));
-      if (new Set(ids).size !== ids.length) throw new Error('Duplicate example IDs; import rejected.');
-      current.records = rows;
-      current.selected = 0;
-      $('review-empty').hidden = true;
-      $('review-workspace').hidden = false;
-      renderReview();
+      installCandidates(rows);
     } catch (error) { setError('review-error',error.message || 'Could not import candidate file.'); }
   });
+  function installCandidates(rows) {
+    if (!Array.isArray(rows) || !rows.length || rows.length > MAX_EXAMPLES) {
+      throw new Error('Import 1–250 example records per review session.');
+    }
+    const cleaned = rows.map((obj, index) => {
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj) ||
+          typeof obj.prompt !== 'string' || !obj.prompt.trim() ||
+          typeof obj.response !== 'string' || !obj.response.trim()) {
+        throw new Error(`Example ${index+1} must have nonempty prompt and response strings.`);
+      }
+      if (obj.human_review && (typeof obj.human_review !== 'object' || Array.isArray(obj.human_review))) throw new Error(`Invalid human_review in example ${index+1}`);
+      if (obj.human_review && 'note' in obj.human_review && typeof obj.human_review.note !== 'string') throw new Error(`Invalid review note in example ${index+1}`);
+      if (obj.human_review?.approved === true &&
+          (obj.verifier?.passed !== true || obj.quality_screen?.passed === false)) {
+        throw new Error(`Example ${index+1} is marked approved despite a missing/failed verifier or failed quality screen.`);
+      }
+      return { ...obj, id: obj.id ?? `candidate-${index+1}`,
+        human_review: {approved: obj.human_review?.approved === true, note: obj.human_review?.note || ''}};
+    });
+    const ids = cleaned.map((r) => String(r.id));
+    if (new Set(ids).size !== ids.length) throw new Error('Duplicate example IDs; import rejected.');
+    current.records = cleaned;
+    current.selected = 0;
+    $('review-empty').hidden = true;
+    $('review-workspace').hidden = false;
+    renderReview();
+  }
   function decide(approved) {
     const row = current.records[current.selected];
     if (!row) return;

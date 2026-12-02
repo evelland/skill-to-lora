@@ -145,8 +145,9 @@ def complete(tokenizer, model, prompt, skill, device, torch, max_new_tokens):
     ids = rendered_prompt(tokenizer, prompt, skill)
     inp = torch.tensor([ids], dtype=torch.long, device=device)
     with torch.inference_mode():
-        out = model.generate(input_ids=inp, max_new_tokens=max_new_tokens,
-                             do_sample=False, pad_token_id=tokenizer.eos_token_id)
+        out = model.generate(input_ids=inp, attention_mask=torch.ones_like(inp),
+                             max_new_tokens=max_new_tokens, do_sample=False,
+                             pad_token_id=tokenizer.eos_token_id)
     response = tokenizer.decode(out[0, inp.shape[-1]:], skip_special_tokens=True).strip()
     return response, len(ids), int(out.shape[-1] - inp.shape[-1])
 
