@@ -39,6 +39,54 @@ An empty `state_facts` array is **not evidence of a valid task**; it means the g
 
 This contract is specific to the Stage 3.1 pilot and will become a versioned `CandidateExample` interface before the compiler and orchestration modules are decoupled. Do not promote rejected raw provider output directly into training data.
 
+## Stage 3.1 learning blueprint (experimental v1)
+
+The offline `skill2lora.learning_blueprint` contract includes source-grounded
+`requirements` (original rule IDs, quotes, universal/varying/unmodeled role),
+`behavioral_axes` (approved dimension/value metadata), and `coverage` (only
+**declared** rule/value/interaction frequencies). It retains the source skill,
+plan and dimensions SHA-256 in its file-based form.
+
+`skill_runtime_fit`, `verification_method` and `execution_support` remain
+`not_assessed` until a trustworthy capability-feasibility step can evaluate
+runtime/tool requirements. The current compiler supports
+`single_turn_text_response` supervision, **not** multi-turn or tool trajectory
+training. It must not claim arbitrary agent skill support on the basis of a
+model-only review.
+
+New Stage 3.1 scenario records may include `coverage_focus` and
+`coverage_declared_match`. These are **generation requests and syntactic
+metadata comparisons**, not proven coverage or correct answers. The old fixed
+bucket quotas remain for compatibility while we design a capability-aware
+curriculum. Older candidate records without these keys remain readable.
+
+See `docs/LEARNING_COMPILER_DESIGN.md` for the intended typed behavior atoms,
+oracle hierarchy, train-vs-prompt decision, and independent evaluation contract.
+
+## Candidate capability assessment v1 (separate from dimensions)
+
+The optional `skill2lora.capability_router` contract allows a source-grounded,
+unverified classification per approved rule. Proposal entries contain:
+`rule_id`, `supervision_unit` (`single_turn_text`, `multi_turn_dialogue`,
+`tool_trajectory`, `state_transition`, or `unknown`), `dependencies`,
+`oracle_candidate`, and a short `rationale`. A deterministic validator
+requires exactly one entry per approved `R#` rule and attaches the source
+quotation **from the approved plan**, never the proposal.
+
+The output includes skill/plan hashes, proposal provenance, and a conservative
+routing report. Importers must recompute routing from the rule classifications
+and must **not** trust any saved `training_eligible` or
+`human_approved` field. Current text supervision is insufficient for
+tool-trajectories, state transitions, multi-turn dialogues, or any task
+requiring unprovided environment-dependent evidence. Proposed oracle families
+are unverified until an independent attestation exists.
+
+The `learning_blueprint` CLI may incorporate a saved capability manifest
+through `--assessment`. A missing assessment remains `not_assessed`;
+this does not prevent loading old Stage 3.1 example records. The current
+localhost generation worker has **not** yet been wired to automatically
+assess/route these capabilities. See `docs/LEARNING_COMPILER_DESIGN.md`.
+
 ## Experimental Stage 3.1 resume contract
 
 `POST /v1/stage31-jobs/{job_id}/resume` is a localhost-only, same-origin

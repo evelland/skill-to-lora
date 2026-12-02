@@ -19,6 +19,18 @@ class Stub:
 
     def ask(self,*,instructions,user,schema,schema_name):
         self.n+=1
+        if schema_name=='skill_analysis':
+            return {'name':'patch-review','goal':'Review patch text',
+                    'output_mode':'json','output_contract':'Exact JSON keys',
+                    'output_keys':['verdict','summary','findings','tests_to_run'],
+                    'rules':[
+                        {'id':'R1','requirement':'Ground findings in evidence',
+                         'source_quote':'Every finding MUST be grounded in a specific changed line'},
+                        {'id':'R2','requirement':'Preserve the required output format',
+                         'source_quote':'Output ONLY one JSON object with exactly these keys:'}],
+                    'failure_modes':['Unsupported conclusions'],
+                    'success_criteria':['Source-grounded JSON'],
+                    'ambiguous_points':[]}
         if schema_name=='skill_behavior_dimensions':
             return {'dimensions':[
                 {'id':'D1','name':'Severity of defect','description':'Different severity affects decisions',
@@ -68,10 +80,15 @@ class Stub:
                     'uncertainties':[]}
         if schema_name=='demonstration_check':
             return {'passes':True,'critical_violation':False,'rule_coverage':['R1'],
-                    'violations':[],'rationale':'The demonstration is plausible.'}
+                    'violations':[],'diagnostic_findings':[],
+                    'rationale':'The demonstration is plausible.'}
         if schema_name=='counterfactual_review':
             return {'passes':True,'single_material_change':True,
-                    'both_responses_follow_skill':True,'violations':[],
+                    'both_responses_follow_skill':True,
+                    'fact_a_accounted_for':True,'fact_b_accounted_for':True,
+                    'observed_effect_supported':True,
+                    'observed_effect':'Each answer responds to its specific boundary fact.',
+                    'violations':[],
                     'rationale':'One described input condition differs.'}
         raise AssertionError(schema_name)
 
@@ -578,10 +595,48 @@ Identify code and compatibility problems from the patch evidence.
             self.assertEqual(teacher.n, 18)
             self.assertEqual(result['pair_count'], 2)
 
-    def test_full_mock_pipeline_without_api(self):
+    def test_opt_in_capability_preflight_blocks_unsupported_before_model_calls(self):
+        from skill2lora.capability_router import blank_proposal, compile_assessment
         with tempfile.TemporaryDirectory() as tmp:
             plan,dims=self.setup_run(tmp)
+            approved_plan=old.load_plan(plan,SKILL)
+            proposed=blank_proposal(approved_plan)
+            manifest=Path(tmp)/'capabilities.json'
+            manifest.write_text(json.dumps(compile_assessment(
+                approved_plan,proposed,plan_sha256=core.sha256_file(plan))))
+            class CountingTeacher(Stub):
+                def __init__(self):
+                    super().__init__()
+                    self.attempts=0
+                def ask(self,**kwargs):
+                    self.attempts+=1
+                    return super().ask(**kwargs)
+            teacher=CountingTeacher()
+            output=Path(tmp)/'scenarios.jsonl'
+            with self.assertRaisesRegex(ValueError,'preflight blocks'):
+                d.propose(SKILL,plan,dims,output,teacher,count=20,
+                          assessment_path=manifest)
+            self.assertEqual(teacher.attempts,0)
+            self.assertFalse(output.exists())
+            for row in proposed['capabilities']:
+                row['supervision_unit']='single_turn_text'
+                row['rationale']='Proposed as a text task; runtime not attested'
+            manifest.write_text(json.dumps(compile_assessment(
+                approved_plan,proposed,plan_sha256=core.sha256_file(plan))))
+            result=d.propose(SKILL,plan,dims,output,teacher,count=20,
+                             assessment_path=manifest)
+            self.assertEqual(result['count'],20)
+            self.assertGreater(teacher.attempts,0)
+
+    def test_full_mock_pipeline_without_api(self):
+        with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
+            # Start from the actual grounded analysis code, not a prebuilt
+            # plan fixture: SKILL.md -> plan -> dimensions -> final audit.
+            plan=root/'plan.json'
+            self.assertEqual(old.analyze(SKILL,plan,Stub())['rules'],2)
+            dims=root/'dimensions.json'
+            d.dimensions(SKILL,plan,dims,Stub())
             scenarios=root/'scenarios.jsonl';d.propose(SKILL,plan,dims,scenarios,Stub(),count=20)
             demos=root/'demos.jsonl';old.demonstrate(SKILL,plan,scenarios,demos,Stub())
             checked=root/'checked.jsonl';old.verify(SKILL,plan,demos,checked,Stub('independent'))
@@ -593,11 +648,36 @@ Identify code and compatibility problems from the patch evidence.
             self.assertEqual(report['machine_pass'],20)
             self.assertEqual(report['human_approved'],0)
             qa=d.audit(screened,dims,out=root/'audit.json')
+            self.assertEqual(qa['coverage_requests']['recorded'],20)
+            self.assertLessEqual(
+                qa['coverage_requests']['declared_metadata_matched'],20)
+            self.assertIn('Metadata-only',qa['coverage_requests']['status'])
+            self.assertTrue(all(
+                'coverage_focus' in r and
+                isinstance(r['coverage_declared_match'],bool)
+                for r in core.rows_from(scenarios,require_response=False)))
             self.assertEqual(qa['count'],20)
             self.assertEqual(qa['pair_count'],2)
             self.assertTrue((root/'audit.md').is_file())
             review=root/'review.jsonl';old.review_template(screened,review)
             self.assertFalse(any(r['human_review']['approved'] for r in core.rows_from(review)))
+
+            # The same real intermediate artifacts feed the offline planner and
+            # diagnostics. This guards the entire text-only compiler handoff,
+            # not merely independently constructed fixtures.
+            from skill2lora.experiment_planner import plan_selection
+            from skill2lora.quality_report import summarize
+            planned=plan_selection(
+                core.rows_from(scenarios,require_response=False),
+                screened=core.rows_from(screened),call_budget=8)
+            self.assertLessEqual(planned['projected_paid_calls'],8)
+            self.assertGreater(len(planned['selected_ids']),0)
+            self.assertEqual(planned['selected_pair_tags'] != [],
+                             'counterfactual' in planned['selected_bucket_counts'])
+            diagnosis=summarize(core.rows_from(screened))
+            self.assertEqual(diagnosis['total'],20)
+            self.assertEqual(diagnosis['training_eligibility'],'not_determined')
+            self.assertEqual(diagnosis['coverage_requests']['recorded'],20)
 
     def test_screen_rejects_invented_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -637,6 +717,40 @@ Identify code and compatibility problems from the patch evidence.
             cf=[r for r in core.rows_from(screen) if r['bucket']=='counterfactual']
             self.assertEqual(len(cf),4)
             self.assertTrue(all(not r['quality_screen']['passed'] for r in cf))
+
+    def test_pair_judge_requires_both_substituted_facts_to_be_accounted_for(self):
+        class InsensitivePair(Stub):
+            def ask(self, **kwargs):
+                result = super().ask(**kwargs)
+                if kwargs['schema_name']=='counterfactual_review':
+                    result['passes'] = True
+                    result['fact_b_accounted_for'] = False
+                    result['observed_effect_supported'] = False
+                    result['observed_effect'] = 'Both answers ignored the changed fact.'
+                return result
+        with tempfile.TemporaryDirectory() as tmp:
+            plan, dims = self.setup_run(tmp)
+            root = Path(tmp)
+            scenarios = root/'scenarios'
+            d.propose(SKILL,plan,dims,scenarios,Stub(),count=20)
+            demonstrations = root/'demos'
+            old.demonstrate(SKILL,plan,scenarios,demonstrations,Stub())
+            verified = root/'verified'
+            old.verify(SKILL,plan,demonstrations,verified,Stub('independent'))
+            output = root/'pair_review'
+            result = d.verify_pairs(SKILL,plan,dims,verified,output,
+                                    InsensitivePair('pair-judge'))
+            self.assertEqual(result['pairs_pass'], 0)
+            records = [json.loads(line) for line in output.read_text().splitlines()]
+            self.assertTrue(all(r['sensitivity_checked'] is False for r in records))
+            screened = root/'screened'
+            d.screen_checked(SKILL,plan,dims,verified,screened,pair_reviews=output)
+            counterfactuals = [r for r in core.rows_from(screened)
+                               if r['bucket']=='counterfactual']
+            self.assertTrue(all(not r['quality_screen']['passed']
+                                for r in counterfactuals))
+            self.assertTrue(all(r['human_review']['approved'] is False
+                                for r in counterfactuals))
 
     def test_pair_review_provenance_tamper(self):
         with tempfile.TemporaryDirectory() as tmp:

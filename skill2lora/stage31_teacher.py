@@ -28,5 +28,9 @@ PAIRS_SCHEMA31 = strict_object({'pairs': list_of(PAIR)})
 PAIR_JUDGE_SCHEMA = strict_object({
     'passes': {'type': 'boolean'}, 'single_material_change': {'type': 'boolean'},
     'both_responses_follow_skill': {'type': 'boolean'},
+    'fact_a_accounted_for': {'type': 'boolean'},
+    'fact_b_accounted_for': {'type': 'boolean'},
+    'observed_effect_supported': {'type': 'boolean'},
+    'observed_effect': string_schema(),
     'violations': list_of(string_schema()), 'rationale': string_schema(),
 })

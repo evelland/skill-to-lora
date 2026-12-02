@@ -4,7 +4,20 @@
 
 Skill-to-LoRA is a senior-design research platform for compiling a human-readable description of an agent's desired behavior into tested examples and, when justified by evidence, a smaller specialist model. The intended experience is: **describe → demonstrate → verify → specialize → evaluate → deliver**.
 
-> **Project status (development branches):** The original synthetic inbox-triage LoRA demo remains available. The Stage 3.1 research pipeline is connected to a localhost-only compiler with per-stage OpenAI/DeepSeek model selection, explicit billing consent and human approval gates. Changes are in two stacked draft PRs (#5 source import; #6 local compiler, provider adapters and reliability), not yet merged into `main`. Hosted training, long-running bulk jobs, weight-space programming, and end-user delivery are not implemented.
+> **Project status (experimental):** The original synthetic inbox-triage LoRA demo and localhost-only Stage 3.1 compiler are in `main`. Stage 3.1 offers OpenAI/DeepSeek model selection, explicit billing consent, durable local recovery and three human approval gates. The public Vercel site remains a **static preview**, not a hosted model worker. Model-generated demonstrations are unverified candidates; training usefulness and held-out generalization are not yet established. Quality calibration continues in draft PR #8.
+
+## Resume development / new-chat handoff
+
+**Start here:** [Session Handoff — current checkpoint, exact next action, and
+context for a new chat](docs/SESSION_HANDOFF.md). The detailed acceptance gates
+and long-term development plan are in
+[Research Checkpoint](docs/RESEARCH_CHECKPOINT.md).
+
+**As of December 2, 2026:** the user confirmed the offline tests pass locally
+on the working branch; [draft PR #8](https://github.com/evelland/skill-to-lora/pull/8)
+is in a **feature freeze** pending the bounded, cost-controlled Gate B compiler
+pilot. Treat the current branch and live PR status as authoritative; do not
+assume these changes are merged or that model-generated labels are ground truth.
 
 ## Explore the platform locally
 
@@ -26,12 +39,12 @@ The **plan preview** only inspects input and proposes steps; a separate explicit
 
 | Area | Purpose | Current state |
 | --- | --- | --- |
-| [`apps/web/`](apps/web/) | Browser authoring, cost gates and review UX | Local preview + experimental Stage 3.1 compiler on PR #6 |
+| [`apps/web/`](apps/web/) | Browser authoring, cost gates and review UX | Local preview + Stage 3.1 compiler in `main` |
 | [`apps/api/`](apps/api/) | Versioned HTTP interface | Local inspect/preview endpoints |
 | [`apps/cli/`](apps/cli/) | Terminal interface | Local inspect/preview + original demo |
 | [`skill2lora/platform/`](skill2lora/platform/) | Shared preview contracts and transport | Working, tested |
 | [`skill2lora/specification/`](skill2lora/specification/) | Skill/harness parsing, constraints, requirement approval | Planned; preview contract available |
-| [`skill2lora/compiler/`](skill2lora/compiler/) | Teacher generation, behavioral dimensions, evidence verification | Research functions in `skill2lora/stage3_data.py` and `stage31_data.py`; localhost adapter on draft PR #6 |
+| [`skill2lora/compiler/`](skill2lora/compiler/) | Teacher generation, behavioral dimensions, evidence verification | Stage 3/3.1 research functions and localhost adapter in `main`; quality and cost planner on draft PR #8 |
 | [`skill2lora/finetuning/`](skill2lora/finetuning/) | Fine-tuning engines and training manifests | Original `core.py` working; new engine integration pending |
 | [`skill2lora/weightspace/`](skill2lora/weightspace/) | Model patching, difference vectors, weight-space methods | Hypothesis/research |
 | [`skill2lora/evaluation/`](skill2lora/evaluation/) | Task success, generalization, regression, cost | Original `core.py` evaluation working |
@@ -82,7 +95,7 @@ Start `python -m skill2lora.platform.cli serve` after `pip install -e .` (previe
 The browser preview and tests **do not require PyTorch**: `python -m pip install -e .`.
 For local generation and training, use `python -m pip install -e ".[teacher]"` on Apple Silicon or supported Linux; on **Intel Macs** use `python -m pip install -e ".[teacher-intel]"` with Python 3.10–3.12. PyTorch stopped publishing official macOS Intel wheels after 2.2.2, so the Intel extra pins a compatible stack. CPU generation on Intel may be slow. Verify the environment with `uname -m` and `python --version`. See [generation integration](docs/GENERATION_INTEGRATION.md).
 
-## Stage 3.1 local compiler (experimental integration branch)
+## Stage 3.1 local compiler (experimental)
 
 Stage 3.1 is now wired to a **local-only, BYOK, provider-selectable** workflow with
 three human approval gates: plan, dimensions, and scenarios. Approved plan rules
@@ -94,8 +107,27 @@ rejected-draft import and per-error retry paths have been removed.
 DeepSeek and OpenAI are selectable per stage. Calls are explicitly authorized
 and budget-limited; the compiled training records remain **unapproved** until
 reviewed. Local run checkpointing with explicit billing reauthorization is
-implemented on the integration branch; hosted batch orchestration and
+implemented locally; hosted batch orchestration and
 automated LoRA training remain future work.
 The hosted frontend cannot run this workflow.
 
 See [the current Stage 3.1 compiler guide](docs/STAGE31_LOCAL_COMPILER.md).
+The general-purpose architecture and the model-free skill learning blueprint are
+documented in [Learning Compiler Design](docs/LEARNING_COMPILER_DESIGN.md).
+Run `python -m skill2lora.capability_router --help` to inspect a source-grounded
+capability/routing preflight without any model calls or training approval.
+Run `python -m skill2lora.learning_blueprint --help` to inspect an approved
+skill/plan/dimensions contract before generating more data.
+Verifier-quality calibration and evaluation limitations are tracked in
+[the Stage 3.1 quality calibration plan](docs/STAGE31_QUALITY_CALIBRATION.md).
+For low-cost research iterations, [frozen-scenario replay](docs/STAGE31_COST_REPLAY.md)
+reuses prior tasks and, optionally, prior teacher answers; every paid replay
+phase requires explicit authorization and has an independent call/token ledger.
+The **offline experiment planner** can preview a behavior-diverse diagnostic
+subset using `--call-budget`; it will never treat model-judge agreement as
+independent evidence of skill transfer or training readiness.
+
+**Research checkpoint:** Feature development is frozen until the complete
+offline test and bounded end-to-end pilot gates in
+[Stage 3.1 Research Checkpoint](docs/RESEARCH_CHECKPOINT.md). Run
+`bash scripts/checkpoint.sh` for the no-API integration regression suite.

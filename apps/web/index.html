@@ -178,7 +178,11 @@
               <div class="decision-row"><button id="reject-candidate" type="button" class="button button-outline">reject</button><button id="approve-candidate" type="button" class="button button-primary">approve ↵</button></div>
             </article>
           </div>
-          <div class="export-panel"><span class="tiny-meta">Complete all reviews to export</span><button id="download-reviewed" type="button" class="button button-primary" disabled>↓ export review.jsonl</button></div>
+          <div class="export-panel">
+            <span class="tiny-meta">Iterating? Export candidates immediately—no review notes or approval required. Human signoff is only for training data.</span>
+            <button id="download-diagnostics" type="button" class="button button-outline" disabled>↓ diagnostic snapshot.jsonl</button>
+            <button id="download-reviewed" type="button" class="button button-primary" disabled>↓ export review.jsonl</button>
+          </div>
         </div>
       </section>
 

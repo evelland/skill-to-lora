@@ -47,10 +47,21 @@ CASE_SCHEMA = strict_object({
 })
 CASES_SCHEMA = strict_object({'cases': list_of(CASE_SCHEMA)})
 ANSWER_SCHEMA = strict_object({'answer': string_schema(), 'uncertainties': list_of(string_schema())})
+JUDGE_DIAGNOSTIC_SCHEMA = strict_object({
+    'kind': {'type': 'string', 'enum': [
+        'incorrect_conclusion', 'unsupported_claim', 'missing_required_behavior',
+        'inadequate_evidence', 'incomplete_test_plan', 'presentation_only']},
+    'severity': {'type': 'string', 'enum': ['material', 'minor']},
+    'rule_ids': list_of(string_schema()),
+    'evidence': string_schema(),
+    'recommendation': string_schema(),
+})
 JUDGE_SCHEMA = strict_object({
     'passes': {'type': 'boolean'}, 'critical_violation': {'type': 'boolean'},
     'rule_coverage': list_of(string_schema()),
-    'violations': list_of(string_schema()), 'rationale': string_schema(),
+    'violations': list_of(string_schema()),
+    'diagnostic_findings': list_of(JUDGE_DIAGNOSTIC_SCHEMA),
+    'rationale': string_schema(),
 })
 
 
