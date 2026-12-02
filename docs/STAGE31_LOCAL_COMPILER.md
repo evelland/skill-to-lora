@@ -189,6 +189,38 @@ A failed or interrupted job **does not automatically resume**. With the same
 job ID, a local user can reconnect, inspect the saved accepted count, and
 explicitly authorize continued paid work.
 
+### Recovering a falsely rejected natural scenario (offline)
+
+If a failed **scenarios** response contains a valid natural-task proposal
+but the validator rejected it under an old rule, review the saved private
+`scenarios.<bucket>.rejected-<hash>.json`. After pulling the corrected
+validator, run the following CLI command from the repository root. It is
+**read-only by default** and makes **zero API requests**:
+
+```bash
+ROOT="$HOME/.skill2lora/stage31-jobs/<job-id>"
+DIAGNOSTIC="$ROOT/scenarios.composition.rejected-<hash>.json"
+
+python -m skill2lora.stage31 recover-rejected \
+  --skill "$ROOT/SKILL.md" --plan "$ROOT/plan.json" \
+  --dimensions "$ROOT/dimensions.json" \
+  --out "$ROOT/scenarios.jsonl" --diagnostic "$DIAGNOSTIC"
+```
+
+Review the proposed bucket/count/ID and inspect the original diagnostic
+yourself. **Only if the output looks appropriate**, repeat the command
+with `--apply` to append one still-unverified scenario to the same run.
+Then reconnect to the failed job and click Resume with fresh billing
+consent if more generation is required.
+
+This command enforces the old job's status, approved plan/dimension hashes,
+source hash, generator identity, remaining quota, case uniqueness and
+worker-process lock. It never repairs metadata by invention, approves
+training data, modifies the usage ledger or accepts counterfactual pairs.
+Recovery provenance is saved alongside the accepted scenario in JSONL.
+A scenario that does not satisfy the updated validator cannot be imported.
+As with other generated examples, semantic quality still requires review.
+
 ## Recovering a saved local Stage 3.1 job
 
 Development-branch jobs are stored under
