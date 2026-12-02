@@ -1,114 +1,72 @@
-# Skill-to-LoRA, minimal demo
+# Skill-to-LoRA
 
-**Compile a procedural `SKILL.md` into a small Qwen LoRA adapter, then measure whether it actually beats plain prompting.**
+**Make agent specialization as approachable as writing a `SKILL.md` or describing an agent harness.**
 
-Inspired by [Zhang & Qi, *Skill-to-LoRA* (2026)](https://arxiv.org/abs/2606.16769). Independent educational implementation; not an official reproduction. No claims of improved performance until the real model-backed evaluation is run.
+Skill-to-LoRA is a senior-design research platform for compiling a human-readable description of an agent's desired behavior into tested examples and, when justified by evidence, a smaller specialist model. The intended experience is: **describe → demonstrate → verify → specialize → evaluate → deliver**.
 
-## What it does
+> **Project status:** The original, working synthetic inbox-triage LoRA demo is preserved. A new **local, no-model-call website/API/CLI preview** is available. Stage 2–3.1 teacher-generation and 3B fine-tuning research was developed in a separate local working copy and **is not in this GitHub repository yet**. Weight-space programming, hosted jobs, and end-user delivery are proposed workstreams, not implemented features.
 
-The built-in demo uses an **inbox-triage skill**: route security/support/billing/general messages, set urgency and human escalation, and output exactly three JSON fields. The dataset generator supplies **known-answer synthetic labels** to make the first test deterministic. A generic teacher-distillation command also labels custom examples using the full text of any `SKILL.md`.
+## Explore the platform locally
 
-Each evaluation uses the same test cases and the same underlying model:
-
-1. **No skill**: base model, no skill text.
-2. **Full skill**: base model with complete `SKILL.md` in the system prompt.
-3. **LoRA**: base model with fine-tuned adapter, **without skill text**.
-
-Outputs include exact JSON task accuracy, model input/output token counts, wall time, and individual predictions. The adapter must be judged against the *full-skill* and *no-skill* baselines. We do not count training cost as inference savings.
-
-## Publish as a new GitHub repo (one-time)
-
-The supplied ZIP is a **new project** and does not include the old ModelGuard source. GitHub's connected integration cannot create repositories directly in this environment. After unpacking the ZIP, on a Mac with `gh` installed and authenticated (`brew install gh`, `gh auth login`), run:
+Python 3.11+ required for the preview; it uses only the standard library. No GPU, API account, or dependency installation is necessary.
 
 ```bash
-bash scripts/publish.sh
+# From repository root
+python -m skill2lora.platform.cli inspect skills/inbox-triage/SKILL.md
+python -m skill2lora.platform.cli preview skills/inbox-triage/SKILL.md
+python -m skill2lora.platform.cli preview --harness "Route priority tickets to a human when required."
+python -m skill2lora.platform.cli serve
+# Visit http://127.0.0.1:8000
+python -m unittest discover -s tests -v
 ```
 
-This creates `evelland/skill-to-lora` as a **private** repository by default. To make it public, use `VISIBILITY=public bash scripts/publish.sh` instead. Publishing cannot be fully unattended without the one-time GitHub authentication.
+The preview **only** inspects input and prints a proposed sequence of steps. It does not generate a dataset, invoke a teacher, fine-tune a model, or deploy an agent.
 
-## One-command, unattended run on an Apple Silicon Mac
+## Repository map
 
-From the repository root, run the following once; it sets up Python, runs offline tests, generates data, trains the adapter, compares the three baselines, and writes a Markdown report:
+| Area | Purpose | Current state |
+| --- | --- | --- |
+| [`apps/web/`](apps/web/) | Browser authoring experience and approval UX | Local input/plan preview |
+| [`apps/api/`](apps/api/) | Versioned HTTP interface | Local inspect/preview endpoints |
+| [`apps/cli/`](apps/cli/) | Terminal interface | Local inspect/preview + original demo |
+| [`skill2lora/platform/`](skill2lora/platform/) | Shared preview contracts and transport | Working, tested |
+| [`skill2lora/specification/`](skill2lora/specification/) | Skill/harness parsing, constraints, requirement approval | Planned; preview contract available |
+| [`skill2lora/compiler/`](skill2lora/compiler/) | Teacher generation, behavioral dimensions, evidence verification | Stage 3.1 local import pending |
+| [`skill2lora/finetuning/`](skill2lora/finetuning/) | Fine-tuning engines and training manifests | Original `core.py` working; new engine integration pending |
+| [`skill2lora/weightspace/`](skill2lora/weightspace/) | Model patching, difference vectors, weight-space methods | Hypothesis/research |
+| [`skill2lora/evaluation/`](skill2lora/evaluation/) | Task success, generalization, regression, cost | Original `core.py` evaluation working |
+| [`skill2lora/delivery/`](skill2lora/delivery/) | Adapter/harness bundles, model cards, serving | Planned |
+| [`skill2lora/orchestration/`](skill2lora/orchestration/) | Job lifecycle, resumability, approvals, budgets | Planned |
+| [`research/`](research/) | Experimental research and honest limitations | Documentation |
+| [`docs/`](docs/) | Architecture, interfaces, ownership, roadmap, faculty summary | Documentation |
+| [`scripts/`](scripts/) | Original synthetic demo and local development tools | Original demo preserved |
+| [`tests/`](tests/) | Reproducible offline tests | Existing + new platform tests |
 
-```bash
-nohup caffeinate -dimsu bash scripts/demo.sh > skill2lora-run.log 2>&1 &
-```
+## Original LoRA demo (unchanged)
 
-The command is specific to macOS (`caffeinate` prevents sleep). It uses the MPS device automatically when available, otherwise CPU. Check progress with `tail -f skill2lora-run.log`. Results appear in `runs/demo/report.md` and `runs/demo/comparison.json`. The first run downloads the model, so network access and disk space are required. Running it does not guarantee a successful accuracy result. For a pipeline-only smoke check, run `STEPS=2 RUN_DIR=runs/smoke bash scripts/demo.sh`.
-
-## Run on an Apple Silicon Mac (individual steps)
-
-Requires Python 3.10–3.12, enough available RAM for an unquantized 0.5B model, and internet access for initial model downloads.
+The original demo trains a Qwen2.5-0.5B-Instruct adapter on deterministic, **synthetic** inbox-triage cases. It compares (1) base model, (2) base plus full skill and (3) LoRA without skill context. These commands are unchanged:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e .
 python -m unittest discover -s tests -v
-
-# Offline preparation; no model downloads
 python -m skill2lora generate-demo
-
-# Actual LoRA training: downloads Qwen on first run
-python -m skill2lora train --device mps --steps 60
-
-# Before/after evaluation on held-out synthetic messages
-python -m skill2lora evaluate --device mps
-
-# Inspect results
-python -c 'import json; print(json.dumps(json.load(open("runs/demo/comparison.json"))["metrics"], indent=2))'
+python -m skill2lora train --device auto --steps 60
+python -m skill2lora evaluate --device auto
+python -m skill2lora report
 ```
 
-**For a quick smoke test**, use `--steps 2 --out runs/smoke/adapter` on the training command, then specify `--adapter runs/smoke/adapter --out runs/smoke/comparison.json` for evaluation. This checks the machinery, **not** learned capability.
+The full unattended runner remains `bash scripts/demo.sh` (macOS users may launch it under `caffeinate`). It downloads model weights and **may** take considerable time/compute. Run it explicitly, not as part of CI. See [original demo details](docs/ORIGINAL_DEMO.md).
 
-Use `--device auto` to select MPS/CUDA/CPU automatically. CPU will be much slower. The Qwen2.5-0.5B-Instruct default is intentionally small and already familiar to the original ModelGuard project.
+## For the team and advisers
 
-Every output directory refuses to overwrite existing results. Use a fresh `--out` path for repeat experiments.
+- **Architecture & handoffs:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/CONTRACTS.md](docs/CONTRACTS.md)
+- **Independent workstreams & ownership:** [docs/WORKSTREAMS.md](docs/WORKSTREAMS.md), [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Current evidence vs hypotheses:** [docs/RESEARCH_STATUS.md](docs/RESEARCH_STATUS.md)
+- **Milestones & academic alignment:** [docs/ROADMAP.md](docs/ROADMAP.md)
+- **Importing Stage 3.1 without losing runs:** [docs/MIGRATION.md](docs/MIGRATION.md)
 
-## Use your own skill
+## Research criterion
 
-For a custom `SKILL.md`, supply a JSONL input set of **unlabelled** training prompts, e.g.:
-
-```json
-{"id":"train-001", "prompt":"Classify this request: ..."}
-{"id":"train-002", "prompt":"Classify this other request: ..."}
-```
-
-Then run:
-
-```bash
-python -m skill2lora distill --skill path/to/SKILL.md --prompts my_train_prompts.jsonl --out runs/custom/train.jsonl --device mps
-python -m skill2lora train --data runs/custom/train.jsonl --out runs/custom/adapter --device mps
-```
-
-`distill` uses the **same small local model as the teacher by default**, with skill text provided in the system prompt. For stronger demonstrations, use `--model` to choose a more capable teacher, then train the student with `--model` pointing to the smaller model you want to compile the skill into. Teacher outputs are *unverified*. They should be checked or filtered, and you must independently prepare held-out test cases with trusted expected responses.
-
-Custom-skill evaluation currently assumes **strict JSON responses** and a held-out JSONL with `prompt`, `response`, and `id` fields. This is a narrow prototype, not a universal metric for arbitrary skills.
-
-## What would make the demo interesting?
-
-- On unseen examples, LoRA approaches or beats **full-skill** performance while reducing runtime prompt-token cost.
-- Skill content is meaningfully procedural; it isn't merely memorizing a few lookup pairs.
-- The adapter doesn't simply overfit examples or reduce output correctness.
-- Training effort and evaluation are reproducible on a consumer computer.
-
-If a condensed prompt performs just as well, or full-skill prompting is already better, **that is a useful negative result**. The next baseline should be a condensed-skill prompt rather than training more adapters.
-
-## Limitations
-
-- The included demo is synthetic and simple: it tests the pipeline, not general SWE-agent skill transfer.
-- The current generic route needs user-supplied example prompts and independent labels for evaluation; it does not automatically synthesize arbitrary skill scenarios.
-- Strict exact JSON matching is appropriate for the demo but inadequate for many multi-turn agent workflows.
-- No GPU run was executed when this repo was authored. Model-backed performance is deliberately unclaimed.
-- LoRA on 0.5B models may not learn all skill behaviors; memory and training time depend on hardware.
-
-## Repo layout
-
-```text
-skill2lora/                 # generator + LoRA training/eval CLI
-skills/inbox-triage/SKILL.md
-tests/                      # offline correctness and leakage checks
-.github/workflows/ci.yml     # free, offline PR checks
-```
-
-The implementation is intentionally dependency-light and has no dashboard, experiment database, autonomous agent orchestrator, or managed training service.
+**A specialist is only useful when it competes with good baselines on independent tasks.** Compare full-skill prompting, compact prompting/scripts, untuned small models, LoRA, and experimental weight edits where available. Measure actual task outcomes, error/regression rate, cost/latency (including amortized training cost) and transfer to unseen cases. Teacher-produced labels are **candidates**, not truth; human review or independently justified validation is required. Negative results count.

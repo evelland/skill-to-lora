@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Skill-to-LoRA | Agent specialization</title>
+<style>
+:root{font-family:system-ui,-apple-system,BlinkMacSystemFont,sans-serif;color:#172133;background:#f6f8fa}
+*{box-sizing:border-box}body{margin:0}main{max-width:880px;margin:4rem auto;padding:0 1.25rem}
+h1{font-size:clamp(2rem,4vw,3.15rem);line-height:1.1;letter-spacing:-.04em;margin:.6rem 0}
+p{line-height:1.6}article{background:#fff;border:1px solid #e0e5ec;border-radius:16px;padding:1.8rem;box-shadow:0 10px 30px #1422380b}
+label{display:block;font-weight:600;margin:1.1rem 0 .4rem}textarea,select,input[type=file]{width:100%;padding:.85rem;border-radius:8px;border:1px solid #bbc6d4;background:white;font:inherit}
+textarea{min-height:210px;resize:vertical}button{background:#172a4a;border:0;border-radius:8px;padding:.85rem 1.25rem;color:white;font:inherit;cursor:pointer;margin:1.2rem 0}
+button:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #5283d8}pre{background:#0d1b30;color:#eaf0f9;border-radius:9px;padding:1.2rem;white-space:pre-wrap;overflow-wrap:anywhere;min-height:65px}
+.secondary{color:#526274;font-size:.91rem}small{font-size:.85rem}.eyebrow{letter-spacing:.16em;font-size:.75rem;font-weight:650;color:#526274}
+</style></head>
+<body><main><span class="eyebrow">SENIOR DESIGN · PLATFORM PREVIEW</span>
+<h1>Specialize an agent without becoming an ML engineer.</h1>
+<p>Start with a <code>SKILL.md</code> or a description of your agent harness. This local preview inspects your input and outlines the steps needed to create a specialist.</p>
+<article>
+<label for="kind">Input type</label><select id="kind"><option value="skill">SKILL.md</option><option value="harness">Harness description</option></select>
+<label for="file">Load a file from your computer (optional)</label><input id="file" type="file" accept=".md,.txt,text/markdown,text/plain">
+<label for="source">Describe the desired behavior</label><textarea id="source" placeholder="# Code review assistant&#10;Review patches for evidenced regressions without executing code."></textarea>
+<label for="method">Specialization route</label><select id="method"><option value="auto">Choose after comparing baselines</option><option value="prompt">Prompt only</option><option value="lora">LoRA (experimental)</option><option value="weightspace">Weight-space research (not implemented)</option></select>
+<button id="submit" type="button">Preview compilation plan</button>
+<p class="secondary"><small>Local-only preview. Nothing is trained, uploaded to a cloud model, or executed. Do not expose this unauthenticated demo to the internet.</small></p>
+<h2>Compilation preview</h2><pre id="result" aria-live="polite">No plan generated yet.</pre>
+</article></main>
+<script>
+const source=document.getElementById('source');
+document.getElementById('file').addEventListener('change', async e => {
+  const file=e.target.files[0];if(!file)return;
+  source.value=await file.text();
+});
+document.getElementById('submit').addEventListener('click',async()=>{
+ const result=document.getElementById('result');result.textContent='Inspecting…';
+ try{
+  const reply=await fetch('/v1/compilations/preview',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({source:source.value,kind:document.getElementById('kind').value,method:document.getElementById('method').value})});
+  result.textContent=JSON.stringify(await reply.json(),null,2);
+ }catch(error){result.textContent='Preview failed: '+String(error)}
+});
+</script></body></html>
