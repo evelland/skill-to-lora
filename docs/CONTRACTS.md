@@ -63,6 +63,30 @@ curriculum. Older candidate records without these keys remain readable.
 See `docs/LEARNING_COMPILER_DESIGN.md` for the intended typed behavior atoms,
 oracle hierarchy, train-vs-prompt decision, and independent evaluation contract.
 
+## Candidate capability assessment v1 (separate from dimensions)
+
+The optional `skill2lora.capability_router` contract allows a source-grounded,
+unverified classification per approved rule. Proposal entries contain:
+`rule_id`, `supervision_unit` (`single_turn_text`, `multi_turn_dialogue`,
+`tool_trajectory`, `state_transition`, or `unknown`), `dependencies`,
+`oracle_candidate`, and a short `rationale`. A deterministic validator
+requires exactly one entry per approved `R#` rule and attaches the source
+quotation **from the approved plan**, never the proposal.
+
+The output includes skill/plan hashes, proposal provenance, and a conservative
+routing report. Importers must recompute routing from the rule classifications
+and must **not** trust any saved `training_eligible` or
+`human_approved` field. Current text supervision is insufficient for
+tool-trajectories, state transitions, multi-turn dialogues, or any task
+requiring unprovided environment-dependent evidence. Proposed oracle families
+are unverified until an independent attestation exists.
+
+The `learning_blueprint` CLI may incorporate a saved capability manifest
+through `--assessment`. A missing assessment remains `not_assessed`;
+this does not prevent loading old Stage 3.1 example records. The current
+localhost generation worker has **not** yet been wired to automatically
+assess/route these capabilities. See `docs/LEARNING_COMPILER_DESIGN.md`.
+
 ## Experimental Stage 3.1 resume contract
 
 `POST /v1/stage31-jobs/{job_id}/resume` is a localhost-only, same-origin
