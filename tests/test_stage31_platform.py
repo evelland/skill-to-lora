@@ -302,6 +302,18 @@ class StateMachineTests(unittest.TestCase):
         self.manager.cancel(jid)
         self.assertNotIn(jid, self.manager._credentials)
 
+    def test_unused_provider_key_is_not_kept_in_memory(self):
+        request = {
+            **REQUEST,
+            "api_keys": {"openai": "sk-used", "deepseek": "ds-unused"},
+        }
+        jid = self.manager.submit(request)["job_id"]
+        self.assertEqual(self.manager._credentials[jid],
+                         {"OPENAI_API_KEY": "sk-used"})
+        self.assertEqual(validate_request({
+            **REQUEST, "reasoning_effort": "none"
+        })["reasoning_effort"], "none")
+
     def test_bad_key_input_is_rejected_without_echo(self):
         for invalid in ({"deepseek": 123}, {"evil": "aaa"}, {"openai": "x" * 4097}):
             with self.subTest(invalid=invalid), self.assertRaises(Stage31Error) as ctx:

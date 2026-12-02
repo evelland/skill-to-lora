@@ -63,8 +63,8 @@ def validate_request(payload: dict) -> dict:
         if not isinstance(value, str) or not MODEL_RE.fullmatch(value):
             raise Stage31Error(f"Invalid {role}")
     effort = payload.get("reasoning_effort", "low")
-    if effort not in ("low", "medium"):
-        raise Stage31Error("reasoning_effort must be low or medium")
+    if effort not in ("none", "low", "medium"):
+        raise Stage31Error("reasoning_effort must be none, low or medium")
     count = payload.get("count", 20)
     if isinstance(count, bool) or not isinstance(count, int) or not 20 <= count <= 60:
         raise Stage31Error("Stage 3.1 count must be 20–60")
@@ -106,10 +106,12 @@ class Stage31Jobs:
         ):
             raise Stage31Error("api_keys must contain only OpenAI/DeepSeek credential strings")
         # Do not mutate the payload; credentials are never part of request/config.
-        secrets = {PROVIDER_ENV_KEYS[name]: value.strip()
-                   for name, value in incoming.items() if value.strip()}
+        # Discard supplied credentials for providers not selected in any role.
         needed = {request[role + "_provider"] for role in
                   ("analysis", "scenario", "teacher", "judge")}
+        secrets = {PROVIDER_ENV_KEYS[name]: value.strip()
+                   for name, value in incoming.items()
+                   if name in needed and value.strip()}
         if self._runner is None and any(
             not (secrets.get(PROVIDER_ENV_KEYS[p]) or os.environ.get(PROVIDER_ENV_KEYS[p]))
             for p in needed
@@ -159,7 +161,18 @@ class Stage31Jobs:
                 # Selected BYOK credentials travel to the worker only through env,
                 # never through command arguments or a file on disk.
                 environment = os.environ.copy()
-                environment.update(self._credentials.get(job["job_id"], {}))
+                # Only give the child credentials for providers actually used.
+                for variable in PROVIDER_ENV_KEYS.values():
+                    environment.pop(variable, None)
+                required = {job["config"][role + "_provider"] for role in
+                            ("analysis", "scenario", "teacher", "judge")}
+                for provider in required:
+                    variable = PROVIDER_ENV_KEYS[provider]
+                    key = self._credentials.get(job["job_id"], {}).get(variable)
+                    if key is None:
+                        key = os.environ.get(variable)
+                    if key:
+                        environment[variable] = key
                 process = subprocess.Popen(
                     [sys.executable, "-m", "skill2lora.platform.stage31_worker", str(root), phase],
                     stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,

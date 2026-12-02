@@ -50,7 +50,8 @@ requirements.
 DeepSeek's Responses API supports the JSON-schema output contract used in
 our Stage 3.1 research functions. The provider adapter maps the UI's
 `reasoning_effort` to provider-specific values (DeepSeek `none/low/high`);
-`none` disables DeepSeek thinking. Provider/model identifiers are embedded
+`none` disables DeepSeek thinking. On OpenAI, selecting `none` omits the
+reasoning control rather than guaranteeing zero reasoning tokens. Provider/model identifiers are embedded
 in generated provenance and the model-level token ledger. Actual per-model
 prices and credential availability remain the user's responsibility. DeepSeek
 API compatibility and the structural quality of outputs still require a
