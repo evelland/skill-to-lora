@@ -44,7 +44,8 @@ def allowed_path(value: str) -> str | None:
             if name.startswith("test_stage") and name.endswith(".py"):
                 return "/".join(rel)
         if rel in {("skills", "patch-review", "SKILL.md"),
-                   ("skills", "release-runbook", "SKILL.md")}:
+                   ("skills", "release-runbook", "SKILL.md"),
+                   ("skills", "release-runbook", "SHORT.md")}:
             return "/".join(rel)
     return None
 

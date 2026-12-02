@@ -84,15 +84,20 @@ class SourceImportTests(unittest.TestCase):
             fixture = source / "skills/release-runbook/SKILL.md"
             fixture.parent.mkdir(parents=True)
             fixture.write_text("# Release runbook\nOriginal fixture content.\n")
+            short = source / "skills/release-runbook/SHORT.md"
+            short.write_text("# Short prompt\nOriginal short prompt.\n")
             # Do not broaden imports to arbitrary files or untrusted fixture directories.
             other = source / "skills/other/SKILL.md"
             other.parent.mkdir(parents=True)
             other.write_text("Not part of research inputs\n")
             planned = [row["path"] for row in tool.plan(source, dest)]
-            self.assertEqual(planned, ["skills/release-runbook/SKILL.md"])
+            self.assertEqual(planned, ["skills/release-runbook/SHORT.md",
+                                       "skills/release-runbook/SKILL.md"])
             tool.import_files(source, dest)
             self.assertEqual((dest / "skills/release-runbook/SKILL.md").read_bytes(),
                              fixture.read_bytes())
+            self.assertEqual((dest / "skills/release-runbook/SHORT.md").read_bytes(),
+                             short.read_bytes())
             self.assertFalse((dest / "skills/other/SKILL.md").exists())
 
     def test_ambiguous_duplicate_archive_entries_rejected(self):
