@@ -107,3 +107,6 @@ Run `python -m skill2lora.learning_blueprint --help` to inspect an approved
 skill/plan/dimensions contract before generating more data.
 Verifier-quality calibration and evaluation limitations are tracked in
 [the Stage 3.1 quality calibration plan](docs/STAGE31_QUALITY_CALIBRATION.md).
+For low-cost research iterations, [frozen-scenario replay](docs/STAGE31_COST_REPLAY.md)
+reuses prior tasks and, optionally, prior teacher answers; every paid replay
+phase requires explicit authorization and has an independent call/token ledger.
