@@ -583,6 +583,39 @@ Identify code and compatibility problems from the patch evidence.
             self.assertEqual(teacher.n, 18)
             self.assertEqual(result['pair_count'], 2)
 
+    def test_opt_in_capability_preflight_blocks_unsupported_before_model_calls(self):
+        from skill2lora.capability_router import blank_proposal, compile_assessment
+        with tempfile.TemporaryDirectory() as tmp:
+            plan,dims=self.setup_run(tmp)
+            approved_plan=old.load_plan(plan,SKILL)
+            proposed=blank_proposal(approved_plan)
+            manifest=Path(tmp)/'capabilities.json'
+            manifest.write_text(json.dumps(compile_assessment(
+                approved_plan,proposed,plan_sha256=core.sha256_file(plan))))
+            class CountingTeacher(Stub):
+                def __init__(self):
+                    super().__init__()
+                    self.attempts=0
+                def ask(self,**kwargs):
+                    self.attempts+=1
+                    return super().ask(**kwargs)
+            teacher=CountingTeacher()
+            output=Path(tmp)/'scenarios.jsonl'
+            with self.assertRaisesRegex(ValueError,'preflight blocks'):
+                d.propose(SKILL,plan,dims,output,teacher,count=20,
+                          assessment_path=manifest)
+            self.assertEqual(teacher.attempts,0)
+            self.assertFalse(output.exists())
+            for row in proposed['capabilities']:
+                row['supervision_unit']='single_turn_text'
+                row['rationale']='Proposed as a text task; runtime not attested'
+            manifest.write_text(json.dumps(compile_assessment(
+                approved_plan,proposed,plan_sha256=core.sha256_file(plan))))
+            result=d.propose(SKILL,plan,dims,output,teacher,count=20,
+                             assessment_path=manifest)
+            self.assertEqual(result['count'],20)
+            self.assertGreater(teacher.attempts,0)
+
     def test_full_mock_pipeline_without_api(self):
         with tempfile.TemporaryDirectory() as tmp:
             plan,dims=self.setup_run(tmp)
