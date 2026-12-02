@@ -228,6 +228,25 @@ python -m skill2lora.learning_blueprint \
   --assessment "$ROOT/capabilities-unassessed.json"
 \`\`\`
 
+To enforce the candidate preflight **before** a separately authorized
+scenario-generation call, the standalone Stage 3.1 CLI accepts the same
+assessment:
+
+```bash
+python -m skill2lora.stage31 propose \
+  --skill "$ROOT/SKILL.md" --plan "$ROOT/plan.json" \
+  --dimensions "$ROOT/dimensions.json" \
+  --out "/path/to/new-scenarios.jsonl" --count 20 \
+  --assessment "$ROOT/capabilities-unassessed.json"
+```
+
+An unassessed profile **deliberately refuses generation** before any model
+requests. The preflight must return `candidate_text_only` to permit the
+legacy single-turn generator; that is still only a provisional classification
+and does not attest the verifier, approve a dataset, or guarantee meaningful
+training. The normal localhost Stage 3.1 worker is unchanged until we build
+a separately consented capability-proposal and runtime-evidence stage.
+
 These commands are offline. The second command revalidates the source and plan
 hashes and recomputes routing from per-rule classifications. Even if an imported
 JSON claims \`training_eligible=true\`, that claim is ignored.
