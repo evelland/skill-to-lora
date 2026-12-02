@@ -251,6 +251,45 @@ These commands are offline. The second command revalidates the source and plan
 hashes and recomputes routing from per-rule classifications. Even if an imported
 JSON claims \`training_eligible=true\`, that claim is ignored.
 
+## Cost-aware experiment scheduling
+
+Cost is part of the compiler objective, not just the deployment dashboard.
+Optimize for **verified downstream skill improvement per dollar and per unit
+of latency**, conditional on meeting safety and evidence requirements. The
+system should first ask whether another paid model call will provide
+information that an existing artifact, deterministic check, or cheaper
+reference can already supply.
+
+Practical development order:
+
+1. **Zero-call first:** plan/skill provenance, structural checks, capability
+   routing, coverage audit, issue clustering and same-answer comparison.
+2. **Reuse expensive artifacts:** a frozen scenario can serve multiple
+   independent teacher/verifier experiments. Verifier-only replay avoids
+   paying for new demonstrations; small targeted subsets reduce diagnostic
+   calls further. Never edit the original benchmark.
+3. **Allocate models by role, not habit:** use affordable models when their
+   independently measured reliability is sufficient, reserve stronger
+   models or executable checks for ambiguous/high-impact cases. Keep
+   independent judge identities and do not substitute model agreement for
+   ground truth.
+4. **Budget *before* execution:** forecast call count, use actual reported
+   input/output token data and an optional user-maintained rate card. Fail
+   closed when explicitly capped calls/tokens are insufficient. Pricing
+   and future token loads are uncertain; no estimate is a billing guarantee.
+5. **Measure marginal value:** record which scenario groups expose new
+   failures, which teach a student to generalize, and which repeat known
+   behavior. Stop adding examples when evidence of additional benefit
+   falls below incremental generation and verification cost.
+
+The first bounded implementation is
+[the frozen-scenario replay workflow](STAGE31_COST_REPLAY.md).
+It provides **offline preparation and cost estimation**, separate per-experiment
+ledgers, independent model routing, one-step explicit paid execution,
+validated prefix recovery and an auditable diagnostic subset.
+Nothing launches automatically, uses live pricing by default, or grants
+dataset approval.
+
 ## High-priority next research milestones
 
 1. **Integrate candidate capability extraction and runtime attestation.**
