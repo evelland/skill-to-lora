@@ -480,6 +480,161 @@ class StateMachineTests(unittest.TestCase):
             alt.candidates(jid)
 
 
+class DurableRecoveryTests(unittest.TestCase):
+    """Local disk persistence, no network calls, and explicit reauthorization."""
+
+    def test_failed_scenarios_resume_after_server_restart_without_regeneration(self):
+        with tempfile.TemporaryDirectory() as work:
+            attempts = []
+            def interrupted_runner(root, phase):
+                attempts.append(phase)
+                if phase != "scenarios":
+                    fake_stage(root, phase)
+                    return
+                # Simulate a paid generator that saved seven valid candidates,
+                # then returned an invalid batch. Its next attempt resumes.
+                path = root / "scenarios.jsonl"
+                if not path.exists():
+                    fake_stage(root, phase)
+                    path.write_text("".join(path.read_text().splitlines(keepends=True)[:7]))
+                    ledger = root / "calls.json"
+                    ledger.write_text(json.dumps({"calls": 9, "reported_tokens": 14000}))
+                    raise RuntimeError("Model output rejected after 7 accepted scenarios")
+                original = path.read_bytes()
+                fake_stage(root, phase)
+                assert (root / "scenarios.jsonl").read_bytes().startswith(original)
+
+            first = Stage31Jobs(runner=interrupted_runner, storage_dir=Path(work))
+            secret = "sk-DURABLE-DO-NOT-STORE"
+            try:
+                created = first.submit({**REQUEST, "api_keys": {"openai": secret}})
+                jid = created["job_id"]
+                wait_for(first, jid, "awaiting_plan_approval")
+                plan = first.artifact(jid, "plan")
+                first.approve(jid, {"phase":"plan", "sha256":plan["sha256"],
+                                    "confirm":True})
+                wait_for(first, jid, "awaiting_dimensions_approval")
+                dims = first.artifact(jid, "dimensions")
+                first.approve(jid, {"phase":"dimensions", "sha256":dims["sha256"],
+                                    "confirm":True})
+                stopped = wait_for(first, jid, "failed")
+                self.assertEqual(stopped["accepted_scenarios"], 7)
+                self.assertEqual(stopped["usage"]["calls"], 9)
+                manifest = (Path(work) / jid / "manifest.json").read_text()
+                self.assertNotIn(secret, manifest)
+                self.assertNotIn(secret, (Path(work) / jid / "config.json").read_text())
+                self.assertTrue(stopped["resumable"])
+            finally:
+                first.shutdown()
+
+            second = Stage31Jobs(runner=interrupted_runner, storage_dir=Path(work))
+            try:
+                restored = second.status(jid)
+                self.assertEqual(restored["status"], "failed")
+                self.assertEqual(restored["accepted_scenarios"], 7)
+                self.assertEqual(restored["usage"]["calls"], 9)
+                self.assertNotIn(jid, second._credentials)
+                with self.assertRaisesRegex(Stage31Error, "authorization"):
+                    second.resume(jid, {"source_sha256":restored["source_sha256"]})
+                with self.assertRaisesRegex(Stage31Error, "matching original"):
+                    second.resume(jid, {"acknowledge_api_billing":True,
+                                        "source_sha256":"0"*64})
+                approved = second.resume(jid, {
+                    "acknowledge_api_billing":True,
+                    "source_sha256":restored["source_sha256"],
+                    "api_keys":{"openai":"sk-NEW-AUTH"},
+                })
+                self.assertEqual(approved["usage"]["calls"], 9)
+                ready = wait_for(second, jid, "awaiting_scenarios_approval")
+                self.assertEqual(ready["accepted_scenarios"], 20)
+                self.assertEqual(attempts, ["plan","dimensions","scenarios","scenarios"])
+                self.assertEqual(ready["completed_phases"],
+                                 ["plan","dimensions","scenarios"])
+                self.assertNotIn("demonstrations", ready["completed_phases"])
+            finally:
+                second.shutdown()
+
+    def test_restored_approval_gate_needs_fresh_authorization(self):
+        with tempfile.TemporaryDirectory() as work:
+            first = Stage31Jobs(runner=fake_stage, storage_dir=Path(work))
+            try:
+                jid = first.submit(REQUEST)["job_id"]
+                wait_for(first, jid, "awaiting_plan_approval")
+                old_plan = first.artifact(jid, "plan")
+            finally:
+                first.shutdown()
+            restored = Stage31Jobs(runner=fake_stage, storage_dir=Path(work))
+            try:
+                self.assertTrue(restored.status(jid)["resumable"])
+                with self.assertRaisesRegex(Stage31Error, "Reauthorize"):
+                    restored.approve(jid, {"phase":"plan", "sha256":old_plan["sha256"],
+                                            "confirm":True})
+                before = restored.status(jid)["usage"]["calls"]
+                status = restored.resume(jid, {
+                    "acknowledge_api_billing":True,
+                    "source_sha256":restored.status(jid)["source_sha256"]})
+                self.assertEqual(status["status"], "awaiting_plan_approval")
+                self.assertEqual(status["usage"]["calls"], before)
+                restored.approve(jid, {"phase":"plan", "sha256":old_plan["sha256"],
+                                        "confirm":True})
+                wait_for(restored, jid, "awaiting_dimensions_approval")
+            finally:
+                restored.shutdown()
+
+    def test_resume_rejects_tampered_approved_plan(self):
+        with tempfile.TemporaryDirectory() as work:
+            def fails_dimensions(root, phase):
+                if phase == "dimensions":
+                    raise RuntimeError("transport failure")
+                fake_stage(root, phase)
+            first = Stage31Jobs(runner=fails_dimensions, storage_dir=Path(work))
+            try:
+                jid = first.submit(REQUEST)["job_id"]
+                wait_for(first, jid, "awaiting_plan_approval")
+                plan = first.artifact(jid, "plan")
+                first.approve(jid, {"phase":"plan", "sha256":plan["sha256"],
+                                    "confirm":True})
+                wait_for(first, jid, "failed")
+            finally:
+                first.shutdown()
+            path = Path(work) / jid / "plan.json"
+            path.write_text(path.read_text() + "\n")
+            restored = Stage31Jobs(runner=fake_stage, storage_dir=Path(work))
+            try:
+                state = restored.status(jid)
+                with self.assertRaisesRegex(Stage31Error, "approval hash mismatch"):
+                    restored.resume(jid, {"acknowledge_api_billing":True,
+                                          "source_sha256":state["source_sha256"]})
+                self.assertNotIn(jid, restored._credentials)
+                self.assertEqual(restored.status(jid)["status"], "failed")
+            finally:
+                restored.shutdown()
+
+    def test_running_manifest_is_interrupted_and_never_auto_resumes(self):
+        with tempfile.TemporaryDirectory() as work:
+            first = Stage31Jobs(runner=fake_stage, storage_dir=Path(work))
+            try:
+                jid = first.submit(REQUEST)["job_id"]
+                wait_for(first, jid, "awaiting_plan_approval")
+            finally:
+                first.shutdown()
+            manifest = Path(work) / jid / "manifest.json"
+            payload = json.loads(manifest.read_text())
+            payload["status"] = "running"
+            manifest.write_text(json.dumps(payload))
+            observed = []
+            def recorder(root, phase):
+                observed.append(phase)
+                fake_stage(root, phase)
+            restored = Stage31Jobs(runner=recorder, storage_dir=Path(work))
+            try:
+                self.assertEqual(restored.status(jid)["status"], "interrupted")
+                self.assertEqual(observed, [])
+                self.assertTrue(restored.status(jid)["resumable"])
+            finally:
+                restored.shutdown()
+
+
 class HttpTests(unittest.TestCase):
     def setUp(self):
         self.manager = Stage31Jobs(runner=fake_stage)
