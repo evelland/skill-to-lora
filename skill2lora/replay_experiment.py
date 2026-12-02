@@ -128,6 +128,55 @@ def _source_inputs(source: Path, mode: str):
     return names, scenarios, pairs, demos
 
 
+def _select_subset(source: Path, rows: list[dict], size: int) -> list[dict]:
+    """Deterministic diagnostic sampling; preserve at least one complete pair.
+
+    Prioritize source-run model-flagged tasks without treating those flags as
+    correct labels. The selection is for debugging, not held-out evaluation.
+    """
+    if type(size) is not int or size < 4 or size > len(rows):
+        raise ValueError("Replay sample size must be 4 through the source count")
+    by_tag = {}
+    units = []
+    for row in rows:
+        tag = row.get("pair_tag")
+        if tag:
+            if tag not in by_tag:
+                group = []
+                by_tag[tag] = group
+                units.append(group)
+            by_tag[tag].append(row)
+        else:
+            units.append([row])
+    pairs = [unit for unit in units if len(unit) == 2]
+    if not pairs:
+        raise ValueError("Diagnostic subset requires a complete counterfactual pair")
+    screens = source / "screened.jsonl"
+    signals = {}
+    if screens.is_file() and not screens.is_symlink():
+        checked = core.rows_from(screens)
+        if len(checked) == len(rows) and {r["id"] for r in checked} == {
+                r["id"] for r in rows}:
+            for item in checked:
+                signals[item["id"]] = int(
+                    (item.get("verifier") or {}).get("passed") is False or
+                    (item.get("quality_screen") or {}).get("passed") is False)
+    def rank(unit):
+        return (-sum(signals.get(r["id"], 0) for r in unit),
+                min(rows.index(r) for r in unit))
+    chosen_pair = min(pairs, key=rank)
+    selected = set(r["id"] for r in chosen_pair)
+    remaining = size - len(chosen_pair)
+    for unit in sorted((unit for unit in units if unit is not chosen_pair),
+                       key=rank):
+        if len(unit) <= remaining:
+            selected.update(r["id"] for r in unit)
+            remaining -= len(unit)
+    if remaining != 0:
+        raise ValueError("Requested subset cannot be formed without splitting a pair")
+    return [row for row in rows if row["id"] in selected]
+
+
 def prepare_replay(source_job: str | Path, out: str | Path, *, mode: str,
                    judge_provider: str, judge_model: str,
                    teacher_provider: str | None = None,
@@ -135,11 +184,17 @@ def prepare_replay(source_job: str | Path, out: str | Path, *, mode: str,
                    max_api_calls: int | None = None,
                    max_total_tokens: int = 80000,
                    reasoning_effort: str = "low",
-                   rates: dict | None = None) -> dict:
+                   rates: dict | None = None,
+                   sample_size: int | None = None) -> dict:
     """Freeze inputs and create a fresh cost ledger. Does not use API keys."""
     src = Path(source_job).expanduser()
     dest = Path(out).expanduser()
-    names, rows, pairs, demos = _source_inputs(src, mode)
+    names, original_rows, original_pairs, original_demos = _source_inputs(src, mode)
+    rows = (_select_subset(src, original_rows, sample_size)
+            if sample_size is not None else original_rows)
+    pairs = len({r["pair_tag"] for r in rows if r.get("pair_tag")})
+    demos = (None if original_demos is None else [
+        row for row in original_demos if row["id"] in {r["id"] for r in rows}])
     if dest.exists() or dest.is_symlink():
         raise FileExistsError("Replay destination exists; use a new experiment directory")
     if dest.resolve().is_relative_to(src.resolve()):
@@ -193,7 +248,16 @@ def prepare_replay(source_job: str | Path, out: str | Path, *, mode: str,
         for name in names:
             source_file = src / name
             target = dest / name
-            target.write_bytes(source_file.read_bytes())
+            if sample_size is not None and name == "scenarios.jsonl":
+                target.write_text(
+                    "".join(stage3_data.canonical(r) + "\n" for r in rows),
+                    encoding="utf8")
+            elif sample_size is not None and name == "demonstrations.jsonl":
+                target.write_text(
+                    "".join(stage3_data.canonical(r) + "\n" for r in demos),
+                    encoding="utf8")
+            else:
+                target.write_bytes(source_file.read_bytes())
             os.chmod(target, 0o600)
         _write_private(dest / "config.json", config)
         _write_private(dest / "calls.json", {
@@ -205,6 +269,13 @@ def prepare_replay(source_job: str | Path, out: str | Path, *, mode: str,
             "status": "prepared_not_billed",
             "source_job": str(src.resolve()),
             "source_job_manifest_sha256": _hash(src / "manifest.json"),
+            "source_scenarios_sha256": _hash(src / "scenarios.jsonl"),
+            "selection": {
+                "kind": "diagnostic_subset_not_holdout" if sample_size is not None
+                        else "all_frozen_scenarios",
+                "selected_ids": [r["id"] for r in rows],
+                "original_count": len(original_rows),
+            },
             "frozen_files": frozen,
             "config_sha256": _hash(dest / "config.json"),
             "scenario_count": len(rows), "pair_count": pairs,
@@ -378,6 +449,8 @@ def main(argv=None):
     p.add_argument("--teacher-provider", choices=sorted(PROVIDER_ENV_KEYS))
     p.add_argument("--teacher-model")
     p.add_argument("--max-calls", type=int)
+    p.add_argument("--sample-size", type=int,
+                   help="Optional 4+ case diagnostic subset preserving counterfactual pairs")
     p.add_argument("--max-tokens", type=int, default=80000)
     p.add_argument("--effort", default="low", choices=("none", "low", "medium"))
     p.add_argument("--rates", help="Optional local user-maintained rate-card JSON")
@@ -397,7 +470,8 @@ def main(argv=None):
             judge_provider=args.judge_provider, judge_model=args.judge_model,
             teacher_provider=args.teacher_provider, teacher_model=args.teacher_model,
             max_api_calls=args.max_calls, max_total_tokens=args.max_tokens,
-            reasoning_effort=args.effort, rates=load_rates(args.rates))
+            reasoning_effort=args.effort, rates=load_rates(args.rates),
+            sample_size=args.sample_size)
     elif args.command == "inspect":
         result = inspect_replay(args.root, rates=load_rates(args.rates))
     else:
