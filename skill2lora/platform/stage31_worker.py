@@ -11,7 +11,7 @@ from pathlib import Path
 import sys
 
 from skill2lora import stage3_data, stage31_data
-from skill2lora.stage3_teacher import OpenAITeacher
+from skill2lora.platform.provider_teacher import ProviderTeacher
 
 PHASES = ("plan", "dimensions", "scenarios", "demonstrations",
           "verification", "pair_review", "screen")
@@ -30,16 +30,18 @@ class BudgetedTeacher:
     Not a guaranteed monetary cap: unknown input sizes, retries inside the
     transport, and provider accounting can make actual charges differ.
     """
-    def __init__(self, model: str, config: dict, ledger: Path, transport_factory=OpenAITeacher,
-                 *, phase="plan"):
-        self.model = model
+    def __init__(self, model: str, config: dict, ledger: Path,
+                 transport_factory=ProviderTeacher, *, phase="plan", provider="openai"):
+        self.model = f"{provider}:{model}"
+        self.provider = provider
         self._ledger = ledger
         self._config = config
         self._phase = phase
         cap = min(config["max_output_tokens"], PHASE_OUTPUT_CAPS.get(phase, 3000))
         self._output_cap = cap
         self._teacher = transport_factory(
-            model, effort=config.get("reasoning_effort", "low"), max_output_tokens=cap)
+            provider=provider, model=model,
+            effort=config.get("reasoning_effort", "low"), max_output_tokens=cap)
         self.last_usage: dict = {}
 
     def ask(self, **kwargs) -> dict:
@@ -85,24 +87,28 @@ def run_phase(root: Path, phase: str, teacher_factory=BudgetedTeacher) -> dict:
     checked = root / "checked.jsonl"
     pairs = root / "pairs_checked.jsonl"
     screened = root / "screened.jsonl"
-    teacher = lambda model: teacher_factory(model, config, ledger, phase=phase)
+    def teacher(role: str):
+        return teacher_factory(
+            config[role + "_model"], config, ledger, phase=phase,
+            provider=config.get(role + "_provider", "openai"),
+        )
     if phase == "plan":
-        return stage3_data.analyze(skill, plan, teacher(config["analysis_model"]))
+        return stage3_data.analyze(skill, plan, teacher("analysis"))
     if phase == "dimensions":
-        return stage31_data.dimensions(skill, plan, dims, teacher(config["analysis_model"]))
+        return stage31_data.dimensions(skill, plan, dims, teacher("analysis"))
     if phase == "scenarios":
         return stage31_data.propose(skill, plan, dims, scenarios,
-                                    teacher(config["scenario_model"]),
+                                    teacher("scenario"),
                                     count=config["count"], per_batch=4, resume=True)
     if phase == "demonstrations":
         return stage3_data.demonstrate(skill, plan, scenarios, demos,
-                                       teacher(config["teacher_model"]), resume=True)
+                                       teacher("teacher"), resume=True)
     if phase == "verification":
         return stage3_data.verify(skill, plan, demos, checked,
-                                  teacher(config["judge_model"]), resume=True)
+                                  teacher("judge"), resume=True)
     if phase == "pair_review":
         return stage31_data.verify_pairs(skill, plan, dims, checked, pairs,
-                                         teacher(config["judge_model"]), resume=True)
+                                         teacher("judge"), resume=True)
     if phase == "screen":
         result = stage31_data.screen_checked(skill, plan, dims, checked, screened,
                                              pair_reviews=pairs)

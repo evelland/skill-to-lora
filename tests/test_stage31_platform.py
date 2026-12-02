@@ -115,13 +115,16 @@ class BudgetTests(unittest.TestCase):
             {"judge_model": "test-teacher"}, {"count": 12},
             {"teacher_model": "test teacher"}, {"max_api_calls": 1000},
             {"max_total_tokens": 0}, {"kind": "harness"},
+            {"analysis_provider": "untrusted-url"}, {"scenario_provider": ""},
+            {"reasoning_effort": "ultra"},
         ]:
             with self.subTest(altered=altered), self.assertRaises(Stage31Error):
                 validate_request({**REQUEST, **altered})
 
     def test_model_call_ledger_blocks_extra_calls(self):
         class FakeRemote:
-            def __init__(self, model, effort, max_output_tokens):
+            def __init__(self, provider, model, effort, max_output_tokens):
+                self.provider = provider
                 self.model = model
                 self.effort = effort
                 self.max_output_tokens = max_output_tokens
@@ -140,7 +143,7 @@ class BudgetTests(unittest.TestCase):
                 worker.ask(instructions="x", user="y")
             self.assertEqual(json.loads(path.read_text()), {
                 "calls": 2, "reported_tokens": 140,
-                "by_model": {"test-teacher": {
+                "by_model": {"openai:test-teacher": {
                     "calls": 2, "input_tokens": 80, "output_tokens": 60}}
             })
             self.assertEqual(worker._teacher.effort, "low")
@@ -148,14 +151,18 @@ class BudgetTests(unittest.TestCase):
 
     def test_phase_models_are_distinct(self):
         used = []
-        def factory(model, config, ledger, *, phase):
-            used.append((phase, model))
-            return SimpleNamespace(model=model)
+        def factory(model, config, ledger, *, phase, provider):
+            used.append((phase, provider, model))
+            return SimpleNamespace(model=f"{provider}:{model}")
         conf = {**validate_request(REQUEST),
                 "analysis_model": "strong-analysis",
                 "scenario_model": "cheap-scenarios",
                 "teacher_model": "cheap-demonstrations",
-                "judge_model": "separate-judge"}
+                "judge_model": "separate-judge",
+                "analysis_provider": "deepseek",
+                "scenario_provider": "deepseek",
+                "teacher_provider": "deepseek",
+                "judge_provider": "openai"}
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / "config.json").write_text(json.dumps(conf))
@@ -170,9 +177,12 @@ class BudgetTests(unittest.TestCase):
                 with patch(patch_target, return_value={}):
                     run_phase(root, phase, teacher_factory=factory)
         self.assertEqual(used, [
-            ("plan", "strong-analysis"), ("dimensions", "strong-analysis"),
-            ("scenarios", "cheap-scenarios"), ("demonstrations", "cheap-demonstrations"),
-            ("verification", "separate-judge"), ("pair_review", "separate-judge")
+            ("plan", "deepseek", "strong-analysis"),
+            ("dimensions", "deepseek", "strong-analysis"),
+            ("scenarios", "deepseek", "cheap-scenarios"),
+            ("demonstrations", "deepseek", "cheap-demonstrations"),
+            ("verification", "openai", "separate-judge"),
+            ("pair_review", "openai", "separate-judge")
         ])
 
     def test_worker_rejects_unknown_phase(self):
@@ -247,11 +257,62 @@ class StateMachineTests(unittest.TestCase):
         with self.assertRaises(Stage31Error):
             alt.approve(jid, {"phase": "plan", "sha256": plan["sha256"], "confirm": True})
 
+    def test_byok_keys_are_memory_only_and_child_environment_only(self):
+        secrets = {"openai": "sk-example-PRIVATE-123",
+                   "deepseek": "ds-example-PRIVATE-456"}
+        request = {
+            **REQUEST, "api_keys": secrets,
+            "analysis_provider": "deepseek",
+            "scenario_provider": "deepseek",
+            "teacher_provider": "deepseek",
+            "judge_provider": "openai",
+        }
+        # Fake runner avoids billed work. The real manager still separates
+        # credentials from the config and job artifacts.
+        jid = self.manager.submit(request)["job_id"]
+        wait_for(self.manager, jid, "awaiting_plan_approval")
+        job = self.manager._job(jid)
+        for artifact in ("config.json", "calls.json", "plan.json"):
+            content = (job["root"] / artifact).read_text()
+            self.assertNotIn(secrets["openai"], content)
+            self.assertNotIn(secrets["deepseek"], content)
+        self.assertNotIn(secrets["openai"], json.dumps(self.manager.status(jid)))
+        self.assertNotIn(secrets["deepseek"], json.dumps(self.manager.artifact(jid, "plan")))
+        self.assertEqual(self.manager._credentials[jid]["OPENAI_API_KEY"],
+                         secrets["openai"])
+        self.assertEqual(self.manager._credentials[jid]["DEEPSEEK_API_KEY"],
+                         secrets["deepseek"])
+        captured = {}
+        class FakeChild:
+            def __init__(self, argv, **kwargs):
+                captured["argv"] = argv
+                captured["env"] = kwargs["env"]
+            def wait(self, timeout=None):
+                return 0
+            def poll(self):
+                return 0
+        # Exercise the actual subprocess launching path without running a child.
+        self.manager._runner = None
+        with patch("skill2lora.platform.stage31_jobs.subprocess.Popen", FakeChild):
+            self.manager._execute(job, "dimensions")
+        self.assertEqual(captured["env"]["DEEPSEEK_API_KEY"], secrets["deepseek"])
+        self.assertEqual(captured["env"]["OPENAI_API_KEY"], secrets["openai"])
+        self.assertNotIn(secrets["openai"], str(captured["argv"]))
+        self.assertNotIn(secrets["deepseek"], str(captured["argv"]))
+        self.manager.cancel(jid)
+        self.assertNotIn(jid, self.manager._credentials)
+
+    def test_bad_key_input_is_rejected_without_echo(self):
+        for invalid in ({"deepseek": 123}, {"evil": "aaa"}, {"openai": "x" * 4097}):
+            with self.subTest(invalid=invalid), self.assertRaises(Stage31Error) as ctx:
+                self.manager.submit({**REQUEST, "api_keys": invalid})
+            self.assertNotIn(str(invalid), str(ctx.exception))
+
     def test_missing_key_denies_billed_submission(self):
         with patch.dict("os.environ", {}, clear=True):
             real = Stage31Jobs()
             self.addCleanup(real.shutdown)
-            with self.assertRaisesRegex(Stage31Error, "OPENAI_API_KEY"):
+            with self.assertRaisesRegex(Stage31Error, "Missing API credential"):
                 real.submit(REQUEST)
 
     def test_failed_phase_is_not_auto_approved(self):

@@ -85,3 +85,11 @@ For local generation and training, use `python -m pip install -e ".[teacher]"` o
 ## Stage 3.1 local compiler (stacked PR #6)
 
 The research-import PR adds the original Stage 3.1 analysis, dimensions, natural/counterfactual proposals, teacher/judge and screening code. The separate Stage 3.1 local compiler PR wires it to a **local-only** gated browser workflow: no prompts JSONL required, three SHA256-bound human approval gates (including the scenario-cost checkpoint), separate model routing, low-effort and per-phase token limits, cancellation, isolated phase workers and model-call accounting, and the existing data-review queue. This is experimental and uses paid cloud APIs only after explicit consent; Vercel remains static. See [Stage 3.1 local compiler instructions](docs/STAGE31_LOCAL_COMPILER.md).
+
+## OpenAI + DeepSeek model routing (stacked PR)
+
+The Stage 3.1 provider PR adds per-stage OpenAI/DeepSeek model selection and
+bring-your-own API keys entered through masked localhost-only fields, with
+credentials kept out of job artifacts and Git. Provider-specific structured
+output request handling preserves the original research data contract.
+See [provider setup and security boundaries](docs/STAGE31_LOCAL_COMPILER.md).

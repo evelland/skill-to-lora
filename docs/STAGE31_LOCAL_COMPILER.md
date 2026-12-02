@@ -2,6 +2,60 @@
 
 The **Stage 3.1 compilation bridge** is on the stacked PR `feature/stage31-local-compiler`. It uses the imported, source-grounded Stage 3/3.1 generator and independent model-verifier rather than the original local `core.distill` shortcut.
 
+
+## Multi-provider and bring-your-own-key workflow
+
+On the stacked provider PR (`feature/stage31-multi-provider-byok`), every generative
+stage has an independent **provider** selector and an editable **model ID**:
+
+| Stage | Initial provider | Initial model |
+| --- | --- | --- |
+| Skill analysis + dimensions | DeepSeek | `deepseek-v4-pro` |
+| Scenario proposal | DeepSeek | `deepseek-flash` |
+| Candidate demonstrations | DeepSeek | `deepseek-flash` |
+| Independent judge and pair review | OpenAI | `gpt-6-luna` |
+
+These are editable starting values, not guaranteed available models. The
+demonstration teacher and judge must use distinct provider/model identities.
+Other provider integrations can be added behind the shared interface later;
+**only OpenAI and DeepSeek are implemented now**. The legacy `core.distill`
+CPU generation flow remains unchanged.
+
+Enter any keys required by your selected providers in the masked fields directly
+in the **localhost workbench**, then explicitly acknowledge billing. For DeepSeek,
+create a key from the [DeepSeek API portal](https://platform.deepseek.com/).
+For OpenAI, use [OpenAI API keys](https://platform.openai.com/api-keys).
+Alternatively, leave key fields blank when the local server process already
+has `OPENAI_API_KEY` or `DEEPSEEK_API_KEY` set.
+
+The browser sends credentials to `http://127.0.0.1` **only when submitting**
+the job. The fields are cleared after successful submission, and no key is
+saved in `localStorage` or `sessionStorage`. The server holds provided
+credentials only in memory while the job awaits approvals or runs; it passes
+them into the isolated child worker's environment only, not into CLI arguments
+or `config.json`, `calls.json`, logs, status responses, or generated JSONL.
+They are dropped on successful completion, cancellation or failure. Changing
+model/provider credentials on an existing job is not supported; create a new
+job to change routes or keys.
+
+**Security boundary:** this is a trusted, single-user localhost research
+workbench, **not** an authenticated multi-tenant key vault. Browser extensions,
+same-user local processes, debugging tools and the local process environment
+can still expose credentials. Do not send keys to a hosted static workbench or
+open an unauthenticated local API to your network. External providers receive
+the submitted skill text and generated examples; don't send confidential
+customer documents without approving the provider's data terms and privacy
+requirements.
+
+DeepSeek's Responses API supports the JSON-schema output contract used in
+our Stage 3.1 research functions. The provider adapter maps the UI's
+`reasoning_effort` to provider-specific values (DeepSeek `none/low/high`);
+`none` disables DeepSeek thinking. Provider/model identifiers are embedded
+in generated provenance and the model-level token ledger. Actual per-model
+prices and credential availability remain the user's responsibility. DeepSeek
+API compatibility and the structural quality of outputs still require a
+live, billed pilot before merge.
+
 ## Run the local web UI
 
 ```bash
@@ -16,7 +70,7 @@ Do not commit your key, put it in the web form, or expose port 8000 to the inter
 
 In the **compile / stage 3.1** section:
 
-1. Load a full `SKILL.md` (100–80,000 characters) and choose model IDs per role. Defaults: Astra for plan/dimensions, Sol for scenario proposals and candidate demonstrations, Luna for the first-pass verifier. The *demonstration teacher and verifier must be different models*. These defaults reduce costs but can affect verification quality; calibrate against a stronger independent judge before using labels for training. No `prompts.jsonl` is required.
+1. Load a full `SKILL.md` (100–80,000 characters) and choose model IDs per role. Defaults: DeepSeek Pro for plan/dimensions, DeepSeek Flash for scenario proposals and candidate demonstrations, and OpenAI Luna for the first-pass verifier. The *demonstration teacher and verifier must be different models*. These defaults reduce costs but can affect verification quality; calibrate against a stronger independent judge before using labels for training. No `prompts.jsonl` is required.
 2. Set a pilot size (20–60 examples) and per-job model-call/reported-token ceilings. Check the explicit API-billing consent box and click **analyze skill**. This is a real, potentially billable cloud call.
 3. Inspect **the complete extracted plan** and its source-grounded rule quotes. Approve the displayed SHA-256 only if it is accurate. Approval starts billable dimension extraction.
 4. Inspect **the complete dimensions file**: each dimension/value, its rule IDs, universal requirements and coverage risks. Approve the SHA-256 only if correct. This authorizes **scenario proposal generation only**.
@@ -41,9 +95,12 @@ All state-changing requests must use JSON and a same-origin localhost request. B
 
 ```text
 POST /v1/stage31-jobs
-  {source, kind:"skill", analysis_model, scenario_model,
-   teacher_model, judge_model, reasoning_effort:"low",
-   count, max_api_calls, max_total_tokens, acknowledge_api_billing:true}
+  {source, kind:"skill", analysis_provider, scenario_provider,
+   teacher_provider, judge_provider,
+   analysis_model, scenario_model, teacher_model, judge_model,
+   api_keys:{openai:"<optional>",deepseek:"<optional>"},
+   reasoning_effort:"low", count, max_api_calls, max_total_tokens,
+   acknowledge_api_billing:true}
 GET  /v1/stage31-jobs/{id}
 GET  /v1/stage31-jobs/{id}/artifacts/plan
 GET  /v1/stage31-jobs/{id}/artifacts/dimensions

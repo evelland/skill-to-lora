@@ -20,6 +20,7 @@ from threading import Lock
 import uuid
 
 from .contracts import SpecRequest
+from .provider_teacher import PROVIDER_ENV_KEYS
 
 PHASES = ("plan", "dimensions", "scenarios", "demonstrations",
           "verification", "pair_review", "screen")
@@ -48,8 +49,14 @@ def validate_request(payload: dict) -> dict:
         raise Stage31Error("Explicit valid teacher_model required")
     if not isinstance(judge, str) or not MODEL_RE.fullmatch(judge):
         raise Stage31Error("Explicit valid judge_model required")
-    if teacher == judge:
-        raise Stage31Error("Independent judge must use a different model")
+    providers = {}
+    for role in ("analysis", "scenario", "teacher", "judge"):
+        provider = payload.get(role + "_provider", "openai")
+        if not isinstance(provider, str) or provider not in PROVIDER_ENV_KEYS:
+            raise Stage31Error(f"Unsupported {role}_provider")
+        providers[role + "_provider"] = provider
+    if teacher == judge and providers["teacher_provider"] == providers["judge_provider"]:
+        raise Stage31Error("Independent judge must use a different provider/model pair")
     analysis = payload.get("analysis_model", teacher)
     scenario = payload.get("scenario_model", teacher)
     for role, value in (("analysis_model", analysis), ("scenario_model", scenario)):
@@ -72,7 +79,7 @@ def validate_request(payload: dict) -> dict:
         raise Stage31Error("max_output_tokens must be between 1,000 and 6,000")
     return {"teacher_model": teacher, "judge_model": judge,
             "analysis_model": analysis, "scenario_model": scenario,
-            "reasoning_effort": effort,
+            **providers, "reasoning_effort": effort,
             "count": count, "max_api_calls": calls,
             "max_total_tokens": token_limit, "max_output_tokens": max_output,
             "source": req.source}
@@ -86,11 +93,28 @@ class Stage31Jobs:
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stage31")
         self._lock = Lock()
         self._jobs: dict[str, dict] = {}
+        # Credentials exist only in memory and the one child-process environment.
+        # Never persist them in config.json or return them in API responses.
+        self._credentials: dict[str, dict[str, str]] = {}
 
     def submit(self, payload: dict) -> dict:
         request = validate_request(payload)
-        if self._runner is None and not os.environ.get("OPENAI_API_KEY"):
-            raise Stage31Error("OPENAI_API_KEY must be set in the local server environment")
+        incoming = payload.get("api_keys", {})
+        if not isinstance(incoming, dict) or any(
+            name not in PROVIDER_ENV_KEYS or not isinstance(value, str) or
+            len(value) > 4096 for name, value in incoming.items()
+        ):
+            raise Stage31Error("api_keys must contain only OpenAI/DeepSeek credential strings")
+        # Do not mutate the payload; credentials are never part of request/config.
+        secrets = {PROVIDER_ENV_KEYS[name]: value.strip()
+                   for name, value in incoming.items() if value.strip()}
+        needed = {request[role + "_provider"] for role in
+                  ("analysis", "scenario", "teacher", "judge")}
+        if self._runner is None and any(
+            not (secrets.get(PROVIDER_ENV_KEYS[p]) or os.environ.get(PROVIDER_ENV_KEYS[p]))
+            for p in needed
+        ):
+            raise Stage31Error("Missing API credential for a selected provider")
         with self._lock:
             if len(self._jobs) >= MAX_JOBS:
                 raise Stage31Error("Local Stage 3.1 job limit reached; restart the worker")
@@ -102,6 +126,7 @@ class Stage31Jobs:
             (root / "config.json").write_text(json.dumps(request), encoding="utf8")
             (root / "calls.json").write_text(json.dumps({"calls": 0, "reported_tokens": 0}), encoding="utf8")
             job_id = uuid.uuid4().hex
+            self._credentials[job_id] = secrets
             self._jobs[job_id] = {
                 "job_id": job_id, "status": "queued", "phase": "plan",
                 "completed_phases": [], "created_at": datetime.now(timezone.utc).isoformat(),
@@ -131,9 +156,14 @@ class Stage31Jobs:
             with self._lock:
                 if job["cancel_requested"]:
                     return
+                # Selected BYOK credentials travel to the worker only through env,
+                # never through command arguments or a file on disk.
+                environment = os.environ.copy()
+                environment.update(self._credentials.get(job["job_id"], {}))
                 process = subprocess.Popen(
                     [sys.executable, "-m", "skill2lora.platform.stage31_worker", str(root), phase],
                     stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                    env=environment,
                 )
                 job["process"] = process
             try:
@@ -151,6 +181,8 @@ class Stage31Jobs:
             if code < 0:
                 raise RuntimeError(f"Stage {phase} worker terminated by signal {-code}")
             tail = log.read_text(encoding="utf8", errors="replace")[-450:]
+            for secret in self._credentials.get(job["job_id"], {}).values():
+                tail = tail.replace(secret, "[REDACTED]")
             raise RuntimeError(f"Stage {phase} worker exited {code}: {tail}")
 
     def _validate_outputs(self, job: dict, phase: str):
@@ -201,12 +233,17 @@ class Stage31Jobs:
                         job.update(status="awaiting_scenarios_approval")
                     elif phase == "screen":
                         job.update(status="completed")
+                        self._credentials.pop(job_id, None)
             return
         except Exception as exc:
             with self._lock:
                 job = self._jobs[job_id]
                 if not job["cancel_requested"]:
-                    job.update(status="failed", error=str(exc)[-550:])
+                    detail = str(exc)
+                    for secret in self._credentials.get(job_id, {}).values():
+                        detail = detail.replace(secret, "[REDACTED]")
+                    job.update(status="failed", error=detail[-550:])
+                    self._credentials.pop(job_id, None)
 
     def status(self, job_id: str) -> dict:
         job = self._job(job_id)
@@ -223,6 +260,8 @@ class Stage31Jobs:
                 "judge_model": job["config"]["judge_model"],
                 "analysis_model": job["config"]["analysis_model"],
                 "scenario_model": job["config"]["scenario_model"],
+                "providers": {role: job["config"][role + "_provider"]
+                              for role in ("analysis", "scenario", "teacher", "judge")},
                 "count": job["config"]["count"],
                 "max_api_calls": job["config"]["max_api_calls"],
                 "max_total_tokens": job["config"]["max_total_tokens"],
@@ -278,6 +317,7 @@ class Stage31Jobs:
                 raise Stage31Error("Job has already ended")
             job["cancel_requested"] = True
             job["status"] = "cancelled"
+            self._credentials.pop(job_id, None)
             child = job.get("process")
             if child is not None and child.poll() is None:
                 child.terminate()
@@ -296,6 +336,7 @@ class Stage31Jobs:
         with self._lock:
             for job in self._jobs.values():
                 job["temp"].cleanup()
+            self._credentials.clear()
 
 
 STAGE31_MANAGER = Stage31Jobs()

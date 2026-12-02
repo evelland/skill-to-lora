@@ -294,6 +294,21 @@
       !String($('stage31-analysis').value).trim() || !String($('stage31-scenario').value).trim() ||
       !!current.stage31.id;
   }
+  // Explicit model/provider routing. Defaults change when a provider is switched;
+  // users may override the suggested model ID afterward.
+  const stage31Defaults = {
+    deepseek: {analysis:'deepseek-v4-pro',scenario:'deepseek-flash',
+               teacher:'deepseek-flash',judge:'deepseek-v4-pro'},
+    openai: {analysis:'gpt-6.2-astra',scenario:'gpt-6.2-sol',
+             teacher:'gpt-6.2-sol',judge:'gpt-6-luna'},
+  };
+  for (const role of ['analysis','scenario','teacher','judge']) {
+    $('stage31-' + role + '-provider').addEventListener('change', () => {
+      const provider = $('stage31-' + role + '-provider').value;
+      $('stage31-' + role).value = stage31Defaults[provider][role];
+      updateStage31Button();
+    });
+  }
   $('stage31-consent').addEventListener('change', updateStage31Button);
   $('stage31-teacher').addEventListener('input', updateStage31Button);
   $('stage31-judge').addEventListener('input', updateStage31Button);
@@ -379,6 +394,14 @@
         scenario_model: $('stage31-scenario').value.trim(),
         teacher_model: $('stage31-teacher').value.trim(),
         judge_model: $('stage31-judge').value.trim(),
+        analysis_provider: $('stage31-analysis-provider').value,
+        scenario_provider: $('stage31-scenario-provider').value,
+        teacher_provider: $('stage31-teacher-provider').value,
+        judge_provider: $('stage31-judge-provider').value,
+        api_keys: {
+          ...( $('stage31-openai-key').value.trim() ? {openai:$('stage31-openai-key').value.trim()} : {} ),
+          ...( $('stage31-deepseek-key').value.trim() ? {deepseek:$('stage31-deepseek-key').value.trim()} : {} )
+        },
         reasoning_effort: $('stage31-effort').value,
         count: Number($('stage31-count').value),
         max_api_calls: Number($('stage31-calls').value),
@@ -389,6 +412,11 @@
       const job = await readJson(await fetch('/v1/stage31-jobs', {
         method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)
       }));
+      // No localStorage/sessionStorage; remove visible key strings after the
+      // server accepted the job. The server holds credentials in memory only.
+      $('stage31-openai-key').value = '';
+      $('stage31-deepseek-key').value = '';
+      body.api_keys = {};
       stage31SetJob(job.job_id);
       stage31Observe();
     } catch (error) {
