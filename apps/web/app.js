@@ -311,15 +311,20 @@
     currentJob.polling = true;
     try {
       for (let i = 0; i < 1200; i++) {
+        if (!currentJob.id) return; // User cancelled from this tab.
         const job = await readJson(await fetch('/v1/stage31-jobs/' + currentJob.id,
           {cache: 'no-store'}));
         const usage = job.usage || {};
         stage31Status('job ' + currentJob.id.slice(0, 8) +
           ' · ' + job.phase + ' · ' + job.status +
           ' · calls: ' + (usage.calls ?? '?') + '/' + job.max_api_calls +
-          ' · reported tokens: ' + (usage.reported_tokens ?? '?') + '/' + job.max_total_tokens);
+          ' · reported tokens: ' + (usage.reported_tokens ?? '?') + '/' + job.max_total_tokens +
+          ' · ' + Object.entries(usage.by_model || {}).map(([model, totals]) =>
+            model + ': ' + totals.calls + ' calls').join(', '));
         if (job.status === 'failed' || job.status === 'cancelled') {
           $('stage31-cancel').disabled = true;
+          currentJob.id = null; // A failed/cancelled job cannot resume in the browser.
+          updateStage31Button();
           throw new Error(job.status === 'cancelled' ? 'Job cancelled; no further phases will start.' :
             (job.error || 'Stage 3.1 job failed'));
         }

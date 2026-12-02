@@ -16,17 +16,20 @@ Do not commit your key, put it in the web form, or expose port 8000 to the inter
 
 In the **compile / stage 3.1** section:
 
-1. Load a full `SKILL.md` (100–80,000 characters), provide an actual API-accessible **teacher model ID** and a **different independent judge model ID**. The displayed legacy pilot IDs are examples, **not guaranteed to be available** in your account; replace them if needed. No `prompts.jsonl` is required.
+1. Load a full `SKILL.md` (100–80,000 characters) and choose model IDs per role. Defaults: Astra for plan/dimensions, Sol for scenario proposals and candidate demonstrations, Luna for the first-pass verifier. The *demonstration teacher and verifier must be different models*. These defaults reduce costs but can affect verification quality; calibrate against a stronger independent judge before using labels for training. No `prompts.jsonl` is required.
 2. Set a pilot size (20–60 examples) and per-job model-call/reported-token ceilings. Check the explicit API-billing consent box and click **analyze skill**. This is a real, potentially billable cloud call.
 3. Inspect **the complete extracted plan** and its source-grounded rule quotes. Approve the displayed SHA-256 only if it is accurate. Approval starts billable dimension extraction.
-4. Inspect **the complete dimensions file**: each dimension/value, its rule IDs, universal requirements and coverage risks. Approve the displayed SHA-256 only if correct. Approval starts scenario proposals and the remaining billable phases.
-5. The isolated worker runs **scenarios → demonstrations → independent verification → paired counterfactual verification → deterministic screen and audit**. Poll progress and reported usage. Unreviewed answers never receive fabricated `verifier.passed` values.
-6. The browser imports **screened candidates** into `data/`, with failed verifications flagged and approval disabled. Export `screened.jsonl` and `audit.json`. Human review is still required for all accepted records; the workflow **never trains** or automatically marks human approvals.
+4. Inspect **the complete dimensions file**: each dimension/value, its rule IDs, universal requirements and coverage risks. Approve the SHA-256 only if correct. This authorizes **scenario proposal generation only**.
+5. Inspect the **complete list of generated scenarios** and the token usage in the status line. This **third, mandatory checkpoint** pauses before the 20+ demonstration calls and independent judge calls. Approve the scenario file's SHA-256 only when its cost and coverage are acceptable.
+6. The isolated worker runs **demonstrations → independent verification → paired counterfactual verification → deterministic screen and audit**. Poll progress and reported model-specific call counts. Unreviewed answers never receive fabricated `verifier.passed` values.
+7. The browser imports **screened candidates** into `data/`, with failed verifications flagged and approval disabled. Export `screened.jsonl` and `audit.json`. Human review remains required; the workflow **never trains** or automatically marks approvals.
 
 ### Limits and operational behavior
 
-- `max_api_calls` (20–120), `max_total_tokens` (50,000–500,000, *provider-reported*) and per-call `max_output_tokens` (currently 6,000) are **stop conditions**, not guaranteed spend caps. Input tokens, provider retries and unreported usage can change charges. Check your actual API billing dashboard and run a small pilot first.
-- Cloud models and the judge require internet/API access. The job manager schedules one worker at a time. Each phase runs in an isolated child process with a 30-minute wall-time cap. An error reports a failed job and never silently approves a stage.
+- `max_api_calls` (default 72; range 20–120), `max_total_tokens` (default 80,000; range 15,000–500,000, *provider-reported*) and per-phase output budgets (max 3,500 for plans/scenarios; smaller limits for demonstrations/judgments) are **stop conditions**, not guaranteed spend caps. Input tokens, provider retries and unreported usage can change charges. Check your actual API billing dashboard and run a small pilot first.
+- Reasoning effort defaults to `low`, reducing latency/reasoning-token consumption. Switch to `medium` if a lower-effort model fails to return valid structured data; quality should be evaluated empirically. The live teacher/judge phases still require internet/API access.
+- Click **stop job** to terminate the running phase worker and prevent subsequent phases. Already-sent requests may still be billed. This is not a resume or undo operation.
+- The job manager schedules one worker at a time. Each phase runs in an isolated child process with a 30-minute wall-time cap. An error reports a failed job and never silently approves a stage.
 - Job contents, logs and artifacts are stored in a temporary job directory on the local server only. **Stopping/restarting the server deletes the job and any unexported artifacts.** A running server supports reconnecting through the 32-character job ID in the web UI.
 - The existing local CPU teacher-distillation workflow remains available separately. A Vercel-hosted frontend cannot start these unauthenticated localhost jobs; production requires authenticated HTTPS job infrastructure.
 - Stage 3.1 uses a *model* verifier plus deterministic checks, not an oracle for arbitrary task correctness. Machine-screened does not mean human-approved or guaranteed safe.
@@ -38,13 +41,17 @@ All state-changing requests must use JSON and a same-origin localhost request. B
 
 ```text
 POST /v1/stage31-jobs
-  {source, kind:"skill", teacher_model, judge_model, count,
-   max_api_calls, max_total_tokens, acknowledge_api_billing:true}
+  {source, kind:"skill", analysis_model, scenario_model,
+   teacher_model, judge_model, reasoning_effort:"low",
+   count, max_api_calls, max_total_tokens, acknowledge_api_billing:true}
 GET  /v1/stage31-jobs/{id}
 GET  /v1/stage31-jobs/{id}/artifacts/plan
 GET  /v1/stage31-jobs/{id}/artifacts/dimensions
+GET  /v1/stage31-jobs/{id}/artifacts/scenarios
 POST /v1/stage31-jobs/{id}/approve
-  {phase:"plan"|"dimensions", sha256:"...sha256...", confirm:true}
+  {phase:"plan"|"dimensions"|"scenarios", sha256:"...sha256...", confirm:true}
+POST /v1/stage31-jobs/{id}/cancel
+  {}
 GET  /v1/stage31-jobs/{id}/candidates
 GET  /v1/stage31-jobs/{id}/artifacts/audit
 ```
@@ -58,4 +65,4 @@ python -m unittest discover -s tests -v
 python -m unittest discover -s tests -p 'test_stage31_platform.py' -v
 ```
 
-CI and mocked integration tests require no API key or PyTorch. They exercise the approval state machine, SHA mismatches, API host/origin restrictions, failure handling, model-call limits, and screened-data handoff. **Real paid cloud-model output has not been validated in CI**. Perform a controlled live pilot separately before considering PR #6 production-ready.
+CI and mocked integration tests require no API key or PyTorch. They exercise the three approval gates, SHA mismatches, API host/origin restrictions, cancellation, per-role model routing, failure handling, call limits, and screened-data handoff. **Real paid cloud-model output has not been validated in CI**. Perform a controlled live pilot separately before considering PR #6 production-ready.
