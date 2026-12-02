@@ -262,8 +262,11 @@ def prepare_replay(source_job: str | Path, out: str | Path, *, mode: str,
             "frozen_files": frozen,
             "config_sha256": _hash(dest / "config.json"),
             "scenario_count": len(rows), "pair_count": pairs,
-            "phases": list(PHASES if mode == "teacher_and_verifier"
-                           else PHASES[1:]),
+            "phases": [
+                phase for phase in (PHASES if mode == "teacher_and_verifier"
+                                    else PHASES[1:])
+                if phase != "pair_review" or pairs > 0
+            ],
             "completed_phases": [],
             "completed_output_hashes": {},
             "training_approved": False,
@@ -308,9 +311,13 @@ def _inspect(root: Path):
         demos = core.rows_from(root / "demonstrations.jsonl")
         _check_demonstrations(scenarios, demos)
         _check_models(config, demos)
-    if (manifest["phases"] != list(
+    expected_phases = [
+        phase for phase in (
             PHASES if manifest["mode"] == "teacher_and_verifier"
-            else PHASES[1:]) or
+            else PHASES[1:])
+        if phase != "pair_review" or manifest["pair_count"] > 0
+    ]
+    if (manifest["phases"] != expected_phases or
             manifest["completed_phases"] !=
             manifest["phases"][:len(manifest["completed_phases"])]):
         raise ValueError("Replay phase ledger corrupted")
@@ -387,8 +394,20 @@ def run_replay_phase(root: str | Path, phase: str, *,
                 raise ValueError(
                     "--resume-partial requires an existing paid-stage prefix; "
                     "the screen artifact is not automatically rewritten")
-            executor = run_phase if runner is None else runner
-            result = executor(root, phase)
+            if phase == "screen" and manifest["pair_count"] == 0 and runner is None:
+                # No pair file exists for a zero-counterfactual diagnostic
+                # subset. Do not invoke the standard worker's unconditional
+                # pair_review path.
+                result = stage31_data.screen_checked(
+                    root / "SKILL.md", root / "plan.json",
+                    root / "dimensions.json", root / "checked.jsonl",
+                    root / "screened.jsonl", pair_reviews=None)
+                result["audit"] = stage31_data.audit(
+                    root / "screened.jsonl", root / "dimensions.json",
+                    out=root / "audit.json")
+            else:
+                executor = run_phase if runner is None else runner
+                result = executor(root, phase)
             # Validate only the minimal shape; the stage implementations
             # enforce full response/verifier/quality-screen contracts.
             if phase == "screen":
