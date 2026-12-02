@@ -7,7 +7,8 @@
   const $ = (id) => document.getElementById(id);
   const sections = ['define', 'review', 'pipeline'];
   const current = { kind: 'skill', plan: null, records: [], selected: 0, prompts: [], generated: [], workerReady: false, running: false,
-    stage31: {id: null, polling: false, artifact: null, screened: [], audit: null} };
+    stage31: {id: null, polling: false, artifact: null, screened: [], audit: null,
+      existingPlan: null} };
   const MAX_CHARS = 80000;
   const MAX_JSONL_BYTES = 5_000_000;
   const MAX_EXAMPLES = 250;
@@ -293,6 +294,28 @@
     $('stage31-deepseek-key').disabled = true;
     stage31Status('API-key entry and compilation are disabled on static hosting. Use localhost.');
   }
+  // Optional recovery: import a previously generated, source-grounded plan.
+  // Server verifies exact skill digest and quotes before it can be reapproved.
+  $('stage31-import-plan').addEventListener('click', () => $('stage31-plan-file').click());
+  $('stage31-plan-file').addEventListener('change', async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    try {
+      if (file.size > 160000) throw new Error('Plan file must be under 160KB.');
+      const doc = JSON.parse(await file.text());
+      if (!doc || typeof doc !== 'object' || Array.isArray(doc) ||
+          typeof doc.skill_sha256 !== 'string' || !Array.isArray(doc.rules)) {
+        throw new Error('Expected a previous source-grounded plan.json object.');
+      }
+      current.stage31.existingPlan = doc;
+      $('stage31-plan-state').textContent = 'recovered plan loaded · source validation on submit';
+      setError('input-error', '');
+    } catch (error) {
+      current.stage31.existingPlan = null;
+      $('stage31-plan-state').textContent = 'plan rejected';
+      setError('input-error', error.message);
+    }
+  });
   function updateStage31Button() {
     $('start-stage31').disabled = !current.workerReady || current.kind !== 'skill' ||
       $('source-editor').value.trim().length < 100 || !$('stage31-consent').checked ||
@@ -324,6 +347,7 @@
     current.stage31.id = id;
     $('stage31-jobid').value = id;
     $('stage31-cancel').disabled = !id;
+    $('stage31-retry').disabled = true;
     updateStage31Button();
   }
   async function stage31Observe() {
@@ -344,10 +368,14 @@
             model + ': ' + totals.calls + ' calls').join(', '));
         if (job.status === 'failed' || job.status === 'cancelled') {
           $('stage31-cancel').disabled = true;
-          currentJob.id = null; // A failed/cancelled job cannot resume in the browser.
-          updateStage31Button();
+          $('stage31-retry').disabled = job.status !== 'failed' ||
+            !['plan', 'dimensions'].includes(job.phase);
+          if (job.status === 'cancelled') {
+            currentJob.id = null;
+            updateStage31Button();
+          }
           throw new Error(job.status === 'cancelled' ? 'Job cancelled; no further phases will start.' :
-            (job.error || 'Stage 3.1 job failed'));
+            (job.error || 'Stage 3.1 job failed. Adjust the analysis settings and click retry to make another paid call.'));
         }
         if (job.status === 'awaiting_plan_approval' ||
             job.status === 'awaiting_dimensions_approval' ||
@@ -413,7 +441,8 @@
         max_api_calls: Number($('stage31-calls').value),
         max_total_tokens: Number($('stage31-tokens').value),
         analysis_max_output_tokens: Number($('stage31-analysis-output').value),
-        acknowledge_api_billing: $('stage31-consent').checked
+        acknowledge_api_billing: $('stage31-consent').checked,
+        ...(current.stage31.existingPlan ? {existing_plan: current.stage31.existingPlan} : {})
       };
       // The user must explicitly click; no automatic requests or auto-approval.
       const job = await readJson(await fetch('/v1/stage31-jobs', {
@@ -446,6 +475,44 @@
     } catch (error) {
       $('stage31-approve').disabled = false;
       setError('input-error', error.message);
+    }
+  });
+  $('stage31-retry').addEventListener('click', async () => {
+    const id = current.stage31.id;
+    if (!id || $('stage31-retry').disabled) return;
+    if (!$('stage31-consent').checked) {
+      setError('input-error', 'Explicit billing consent is required for a new paid retry.');
+      return;
+    }
+    $('stage31-retry').disabled = true;
+    setError('input-error', '');
+    const body = {
+      acknowledge_api_billing: true,
+      analysis_provider: $('stage31-analysis-provider').value,
+      analysis_model: $('stage31-analysis').value.trim(),
+      reasoning_effort: $('stage31-effort').value,
+      analysis_max_output_tokens: Number($('stage31-analysis-output').value),
+      api_keys: {
+        ...($('stage31-openai-key').value.trim() ?
+          {openai: $('stage31-openai-key').value.trim()} : {}),
+        ...($('stage31-deepseek-key').value.trim() ?
+          {deepseek: $('stage31-deepseek-key').value.trim()} : {})
+      }
+    };
+    try {
+      await readJson(await fetch('/v1/stage31-jobs/' + id + '/retry', {
+        method:'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify(body)
+      }));
+      $('stage31-openai-key').value = '';
+      $('stage31-deepseek-key').value = '';
+      body.api_keys = {};
+      stage31Status('Failed phase explicitly resubmitted; previous plan and usage preserved.');
+      stage31Observe();
+    } catch (error) {
+      $('stage31-retry').disabled = false;
+      setError('input-error', error.message);
+      stage31Status(error.message);
     }
   });
   $('stage31-cancel').addEventListener('click', async () => {

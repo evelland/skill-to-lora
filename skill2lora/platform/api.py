@@ -88,7 +88,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         stage31_route = (self.path == "/v1/stage31-jobs" or
                          (self.path.startswith("/v1/stage31-jobs/") and
-                          self.path.rsplit("/", 1)[-1] in ("approve", "cancel")))
+                          self.path.rsplit("/", 1)[-1] in ("approve", "cancel", "retry")))
         if self.path not in ("/v1/specs/inspect", "/v1/compilations/preview",
                               "/v1/generation-jobs") and not stage31_route:
             self._json(404, {"error": "not_found"})
@@ -125,6 +125,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(202, STAGE31_MANAGER.approve(bits[3], body))
                 elif bits[4] == "cancel":
                     self._json(200, STAGE31_MANAGER.cancel(bits[3]))
+                elif bits[4] == "retry":
+                    self._json(202, STAGE31_MANAGER.retry(bits[3], body))
                 else:
                     raise Stage31Error("Unknown Stage 3.1 action")
                 return

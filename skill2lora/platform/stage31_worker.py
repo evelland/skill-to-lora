@@ -7,6 +7,8 @@ human-review records. API billing is gated by the manager and a call ledger.
 from __future__ import annotations
 
 import json
+import hashlib
+import os
 from pathlib import Path
 import sys
 
@@ -59,8 +61,17 @@ class BudgetedTeacher:
         try:
             result = self._teacher.ask(**kwargs)
         except Exception:
+            # Preserve the malformed completion for local-only diagnosis.
+            # Never echo its content into the HTTP error response or log.
+            bad = getattr(self._teacher, "invalid_output", None)
+            if bad is not None:
+                digest = hashlib.sha256(bad.encode("utf8")).hexdigest()[:12]
+                path = self._ledger.parent / f"{self._phase}.invalid-{digest}.txt"
+                if not path.exists():
+                    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf8") as file:
+                        file.write(bad)
             # Incomplete, invalid, and rejected completions can still be billed.
-            # The provider must publish response usage *before* parsing its body.
             self._record_usage(counts)
             raise
         self._record_usage(counts)

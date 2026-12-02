@@ -88,7 +88,7 @@ In the **compile / stage 3.1** section:
 - Job contents, logs and artifacts are stored in a temporary job directory on the local server only. **Stopping/restarting the server deletes the job and any unexported artifacts.** A running server supports reconnecting through the 32-character job ID in the web UI.
 - The existing local CPU teacher-distillation workflow remains available separately. A Vercel-hosted frontend cannot start these unauthenticated localhost jobs; production requires authenticated HTTPS job infrastructure.
 - Stage 3.1 uses a *model* verifier plus deterministic checks, not an oracle for arbitrary task correctness. Machine-screened does not mean human-approved or guaranteed safe.
-- There is currently **no automatic retry of a partially failed Stage 3.1 compilation** through the web interface. The original research CLI retains its `--resume` options for manual recovery.
+- A failed **plan or dimensions** phase may now be explicitly retried while the same localhost server remains running. The user must click **retry failed plan/dimensions**, re-enter any BYOK keys, and confirm billing. The previous plan approval and token counter are retained. There is **no automatic retry** and no browser resume for other failed phases; the research CLI retains its `--resume` options for manual recovery.
 
 ### Local API contract
 
@@ -144,3 +144,48 @@ The worker now records provider-reported usage even when a response is
 No retry is automatically made after such a failure; increasing budgets and
 retrying remains an explicit user decision. The total-token ceiling is still
 a **stop condition** rather than a guaranteed dollar limit.
+
+## Recover from malformed DeepSeek dimensions JSON without re-paying for plan extraction
+
+DeepSeek's Responses API supports `json_schema`, but a `completed`
+response may still contain blank, markdown-fenced or invalid JSON. We
+accept a **single completely enclosed JSON code fence** and normal JSON
+but do not promote arbitrary text or repair malformed JSON silently.
+Malformed responses fail closed, preserve provider-reported token usage,
+and save the original rejected output as `dimensions.invalid-<hash>.txt`
+in the server's private, temporary `skill2lora-stage31-*` directory
+(mode 0600). The HTTP response reports the issue without echoing model
+content or credentials.
+
+**For failures before upgrading this branch:** Keep the original local
+server running until you have copied its validated plan. In the browser's
+reconnect field, find the full 32-character job ID, then in a terminal run:
+
+```bash
+JOB_ID="YOUR_32_CHARACTER_JOB_ID"
+curl -fsS "http://127.0.0.1:8000/v1/stage31-jobs/$JOB_ID/artifacts/plan" \
+  | python -c 'import json,sys; p=json.load(sys.stdin)["data"]; json.dump(p,open("recovered-plan.json","w"),indent=2,ensure_ascii=False)'
+```
+
+Keep the exact original `SKILL.md` as well. After pulling the new branch
+and restarting localhost, use the workbench's **reuse approved plan.json**
+button to upload `recovered-plan.json`. Reload the matching skill text,
+choose provider/model and supply the necessary API key(s). The server
+checks original skill hash and verbatim quotes, then presents the reused
+plan for a fresh human approval **without any paid plan-generation call**.
+Approval starts new dimensions generation.
+
+**For a future malformed dimensions response on this updated server:**
+do not restart the server. The failed job and approved plan remain in
+memory. Re-enter the provider key if not already configured in the
+server environment, select any more suitable analysis model/effort,
+and click **retry failed plan/dimensions**. This is a *new*, explicitly
+billable request, and the previous token ledger is preserved. One
+approved plan must not trigger repeated analysis automatically.
+
+A strong alternative if DeepSeek repeatedly fails format compliance
+is to switch only the analysis model/provider to an available OpenAI
+model before explicitly retrying dimensions. The rest of the pipeline
+can still use cheap DeepSeek models. The root cause of any particular
+invalid response requires inspecting its raw text locally; absent that
+inspection, we cannot assume it was a blank JSON-mode response.

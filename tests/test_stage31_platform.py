@@ -367,6 +367,59 @@ class StateMachineTests(unittest.TestCase):
                 self.manager.submit({**REQUEST, "api_keys": invalid})
             self.assertNotIn(str(invalid), str(ctx.exception))
 
+    def test_recovered_plan_is_validated_then_reapproved_without_model_call(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)
+            (path / "SKILL.md").write_text(SOURCE, encoding="utf8")
+            fake_stage(path, "plan")
+            plan = json.loads((path / "plan.json").read_text(encoding="utf8"))
+        job = self.manager.submit({**REQUEST, "existing_plan": plan})
+        jid = job["job_id"]
+        self.assertEqual(job["status"], "awaiting_plan_approval")
+        self.assertEqual(job["completed_phases"], ["plan"])
+        self.assertEqual(job["usage"]["calls"], 0)
+        doc = self.manager.artifact(jid, "plan")
+        self.assertEqual(doc["data"], plan)
+        self.manager.approve(jid, {
+            "phase":"plan", "sha256":doc["sha256"], "confirm":True})
+        wait_for(self.manager, jid, "awaiting_dimensions_approval")
+        with self.assertRaisesRegex(Stage31Error, "validation"):
+            self.manager.submit({**REQUEST, "existing_plan": {
+                **plan, "skill_sha256": "wrong"
+            }})
+
+    def test_failed_dimensions_can_be_retried_without_regenerating_plan(self):
+        invoked = {"plan":0, "dimensions":0}
+        def flaky(root, phase):
+            if phase in invoked:
+                invoked[phase] += 1
+            if phase == "dimensions" and invoked["dimensions"] == 1:
+                raise RuntimeError("malformed response")
+            fake_stage(root, phase)
+        retryable = Stage31Jobs(runner=flaky)
+        self.addCleanup(retryable.shutdown)
+        jid = retryable.submit(REQUEST)["job_id"]
+        wait_for(retryable, jid, "awaiting_plan_approval")
+        plan = retryable.artifact(jid, "plan")
+        retryable.approve(jid, {
+            "phase":"plan","sha256":plan["sha256"],"confirm":True})
+        wait_for(retryable, jid, "failed")
+        with self.assertRaisesRegex(Stage31Error, "billing acknowledgement"):
+            retryable.retry(jid, {})
+        self.assertEqual(retryable.status(jid)["completed_phases"], ["plan"])
+        new = retryable.retry(jid, {
+            "acknowledge_api_billing":True,
+            "reasoning_effort":"none",
+            "analysis_max_output_tokens":10000,
+        })
+        self.assertIn(new["status"], ("queued","running","awaiting_dimensions_approval"))
+        end = wait_for(retryable, jid, "awaiting_dimensions_approval")
+        self.assertEqual(invoked, {"plan":1,"dimensions":2})
+        self.assertEqual(end["completed_phases"], ["plan","dimensions"])
+        self.assertEqual(retryable._job(jid)["config"]["analysis_max_output_tokens"], 10000)
+        with self.assertRaisesRegex(Stage31Error, "Only a failed"):
+            retryable.retry(jid, {"acknowledge_api_billing":True})
+
     def test_missing_key_denies_billed_submission(self):
         with patch.dict("os.environ", {}, clear=True):
             real = Stage31Jobs()
@@ -418,6 +471,36 @@ class HttpTests(unittest.TestCase):
             headers={"Content-Type": "application/json", **(headers or {})})
         with urlopen(req) as reply:
             return reply.status, json.load(reply)
+
+    def test_http_retry_requires_billing_acknowledgement(self):
+        called = {"dimensions":0}
+        def flaky(root, phase):
+            if phase == "dimensions":
+                called["dimensions"] += 1
+                if called["dimensions"] == 1:
+                    raise RuntimeError("malformed JSON")
+            fake_stage(root, phase)
+        manager = Stage31Jobs(runner=flaky)
+        # Use the mocked manager in the existing local HTTP server.
+        with patch("skill2lora.platform.api.STAGE31_MANAGER", manager):
+            try:
+                _, started = self.post("/v1/stage31-jobs", REQUEST)
+                jid = started["job_id"]
+                wait_for(manager, jid, "awaiting_plan_approval")
+                _, plan = self.get(f"/v1/stage31-jobs/{jid}/artifacts/plan")
+                self.post(f"/v1/stage31-jobs/{jid}/approve", {
+                    "phase":"plan", "sha256":plan["sha256"], "confirm":True})
+                wait_for(manager, jid, "failed")
+                with self.assertRaises(HTTPError) as response:
+                    self.post(f"/v1/stage31-jobs/{jid}/retry", {})
+                self.assertEqual(response.exception.code, 400)
+                code, _ = self.post(f"/v1/stage31-jobs/{jid}/retry", {
+                    "acknowledge_api_billing":True,
+                    "reasoning_effort":"none"})
+                self.assertEqual(code, 202)
+                wait_for(manager, jid, "awaiting_dimensions_approval")
+            finally:
+                manager.shutdown()
 
     def test_browser_approval_routes_and_origin_protection(self):
         with self.assertRaises(HTTPError) as bad:

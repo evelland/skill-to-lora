@@ -65,7 +65,12 @@
         </div>
         <div class="generation-panel" id="stage31-panel">
           <div class="card-bar"><span class="panel-label">$ compile / stage 3.1</span><span class="tiny-meta">LOCALHOST ONLY · CLOUD API</span></div>
-          <p class="verifier-note">Start from SKILL.md without a prompts file. Assign cheaper models to high-volume steps. Human approval is required after the plan, dimensions, and scenarios; nothing runs automatically past those gates.</p>
+          <p class="verifier-note">Start from SKILL.md without a prompts file. A saved plan from an earlier failed job can be imported and reapproved without paying to regenerate it. Dimensions and scenarios still need explicit approvals.</p>
+          <div class="generation-controls">
+            <button class="button button-outline" id="stage31-import-plan" type="button">↑ reuse approved plan.json</button>
+            <input id="stage31-plan-file" type="file" accept=".json,application/json" hidden>
+            <span class="tiny-meta" id="stage31-plan-state">new plan will be generated</span>
+          </div>
           <div class="generation-controls">
             <label class="field-label" for="stage31-analysis-provider">analysis + dimensions</label>
             <select id="stage31-analysis-provider" aria-label="Analysis provider"><option value="deepseek" selected>DeepSeek</option><option value="openai">OpenAI</option></select>
@@ -109,6 +114,7 @@
             <label class="sr-only" for="stage31-jobid">Reconnect by job ID</label>
             <input type="text" spellcheck="false" id="stage31-jobid" placeholder="job ID to reconnect" aria-label="Existing Stage 3.1 job ID">
             <button type="button" id="stage31-reconnect" class="button button-outline">reconnect</button>
+            <button type="button" id="stage31-retry" class="button button-outline" disabled>retry failed plan/dimensions ↵</button>
             <button type="button" id="stage31-cancel" class="button button-outline" disabled>stop job</button>
           </div>
           <div class="generation-footer">

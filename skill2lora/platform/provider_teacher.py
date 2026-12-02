@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -45,6 +46,7 @@ class ProviderTeacher:
         self.timeout = timeout
         self._transport = transport
         self.last_usage: dict = {}
+        self.invalid_output: str | None = None
 
     def _request_body(self, *, instructions: str, user: str, schema: dict,
                       schema_name: str) -> dict:
@@ -116,10 +118,27 @@ class ProviderTeacher:
         # Preserve chargeable token counts even when generation is incomplete.
         self.last_usage = result.get("usage") or {}
         output = _extract_text(result)
+        clean = output.strip().lstrip("\ufeff").strip()
+        if not clean:
+            self.invalid_output = output
+            raise TeacherError(
+                "Provider returned blank JSON text (may be JSON-mode suppression)")
+        # Accept exactly one complete JSON Markdown fence, never arbitrary
+        # surrounding model prose or a syntactically incomplete object.
+        fenced = re.fullmatch(
+            r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```",
+            clean, re.IGNORECASE | re.DOTALL,
+        )
+        if fenced:
+            clean = fenced.group(1).strip()
         try:
-            parsed = json.loads(output)
-        except ValueError:
-            raise TeacherError("Provider returned invalid JSON") from None
+            parsed = json.loads(clean)
+        except json.JSONDecodeError as exc:
+            self.invalid_output = output
+            raise TeacherError(
+                f"Provider returned invalid JSON at line {exc.lineno}, "
+                f"column {exc.colno} ({len(clean)} characters)") from None
         if not isinstance(parsed, dict):
+            self.invalid_output = output
             raise TeacherError("Provider returned a non-object JSON response")
         return parsed

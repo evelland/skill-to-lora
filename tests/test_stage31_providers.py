@@ -130,6 +130,37 @@ class ProviderTests(unittest.TestCase):
                       schema=SCHEMA, schema_name="skill_analysis")
         self.assertEqual(model.last_usage["total_tokens"], 4000)
 
+    def test_single_complete_fenced_json_is_accepted(self):
+        fenced = {
+            **RESULT,
+            "output": [{"type":"message", "content":[
+                {"type":"output_text", "text": '```json\\n{"result":"ok"}\\n```'}]}],
+        }
+        model = ProviderTeacher(
+            "deepseek", "deepseek-v4-pro", transport=lambda _: fenced)
+        self.assertEqual(model.ask(
+            instructions="json", user="task", schema=SCHEMA,
+            schema_name="reply"), {"result":"ok"})
+
+    def test_blank_and_malformed_json_remain_unverified(self):
+        for payload, message in [
+            ("     ", "blank JSON"),
+            ('{"result":}', "invalid JSON at line"),
+            ('Here is my answer: {"result":"ok"}', "invalid JSON at line"),
+        ]:
+            with self.subTest(payload=payload):
+                output = {
+                    **RESULT, "output": [{"type":"message","content":[
+                        {"type":"output_text","text":payload}]}],
+                }
+                model = ProviderTeacher(
+                    "deepseek", "deepseek-v4-pro", transport=lambda _: output)
+                with self.assertRaisesRegex(TeacherError, message):
+                    model.ask(instructions="json", user="task",
+                              schema=SCHEMA, schema_name="reply")
+                self.assertEqual(model.invalid_output, payload)
+                self.assertEqual(model.last_usage["total_tokens"], 28)
+
     def test_incomplete_response_is_rejected(self):
         bad = {**RESULT, "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}
         model = ProviderTeacher("deepseek", "deepseek-flash", transport=lambda _: bad)

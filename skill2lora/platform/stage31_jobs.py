@@ -102,17 +102,14 @@ class Stage31Jobs:
         # Never persist them in config.json or return them in API responses.
         self._credentials: dict[str, dict[str, str]] = {}
 
-    def submit(self, payload: dict) -> dict:
-        request = validate_request(payload)
+    def _select_keys(self, payload: dict, config: dict) -> dict:
         incoming = payload.get("api_keys", {})
         if not isinstance(incoming, dict) or any(
             name not in PROVIDER_ENV_KEYS or not isinstance(value, str) or
             len(value) > 4096 for name, value in incoming.items()
         ):
             raise Stage31Error("api_keys must contain only OpenAI/DeepSeek credential strings")
-        # Do not mutate the payload; credentials are never part of request/config.
-        # Discard supplied credentials for providers not selected in any role.
-        needed = {request[role + "_provider"] for role in
+        needed = {config[role + "_provider"] for role in
                   ("analysis", "scenario", "teacher", "judge")}
         secrets = {PROVIDER_ENV_KEYS[name]: value.strip()
                    for name, value in incoming.items()
@@ -122,6 +119,11 @@ class Stage31Jobs:
             for p in needed
         ):
             raise Stage31Error("Missing API credential for a selected provider")
+        return secrets
+
+    def submit(self, payload: dict) -> dict:
+        request = validate_request(payload)
+        secrets = self._select_keys(payload, request)
         with self._lock:
             if len(self._jobs) >= MAX_JOBS:
                 raise Stage31Error("Local Stage 3.1 job limit reached; restart the worker")
@@ -132,17 +134,35 @@ class Stage31Jobs:
             (root / "SKILL.md").write_text(request.pop("source"), encoding="utf8")
             (root / "config.json").write_text(json.dumps(request), encoding="utf8")
             (root / "calls.json").write_text(json.dumps({"calls": 0, "reported_tokens": 0}), encoding="utf8")
+            imported_plan = payload.get("existing_plan")
+            if imported_plan is not None:
+                try:
+                    if (not isinstance(imported_plan, dict) or
+                            len(json.dumps(imported_plan)) > 160000):
+                        raise ValueError("Malformed or oversized existing_plan")
+                    (root / "plan.json").write_text(
+                        json.dumps(imported_plan, ensure_ascii=False), encoding="utf8")
+                    from skill2lora.stage3_data import load_plan
+                    load_plan(root / "plan.json", root / "SKILL.md")
+                except (ValueError, TypeError, KeyError, OSError):
+                    temp.cleanup()
+                    raise Stage31Error(
+                        "Imported plan failed skill/quote validation; use the exact original SKILL.md")
             job_id = uuid.uuid4().hex
             self._credentials[job_id] = secrets
             self._jobs[job_id] = {
-                "job_id": job_id, "status": "queued", "phase": "plan",
-                "completed_phases": [], "created_at": datetime.now(timezone.utc).isoformat(),
+                "job_id": job_id,
+                "status": "awaiting_plan_approval" if imported_plan is not None else "queued",
+                "phase": "plan",
+                "completed_phases": ["plan"] if imported_plan is not None else [],
+                "created_at": datetime.now(timezone.utc).isoformat(),
                 "source_sha256": sha256((root / "SKILL.md").read_bytes()).hexdigest(),
                 "config": request, "temp": temp, "root": root,
                 "error": None, "approvals": {}, "rows": None,
                 "cancel_requested": False, "process": None,
             }
-        self._pool.submit(self._run, job_id, ("plan",))
+        if imported_plan is None:
+            self._pool.submit(self._run, job_id, ("plan",))
         return self.status(job_id)
 
     def _job(self, job_id: str) -> dict:
@@ -326,6 +346,45 @@ class Stage31Jobs:
         phases = (("dimensions",) if phase == "plan" else
                   ("scenarios",) if phase == "dimensions" else PHASES[3:])
         self._pool.submit(self._run, job_id, phases)
+        return self.status(job_id)
+
+    def retry(self, job_id: str, body: dict) -> dict:
+        """Explicitly retry only a failed plan/dimensions phase.
+
+        Paid calls are never retried by the worker without a fresh user action.
+        Prior plan approval is preserved when retrying dimensions. Because
+        credentials are discarded on failure, BYOK keys must be reentered or
+        available from the local server environment.
+        """
+        if not isinstance(body, dict) or body.get("acknowledge_api_billing") is not True:
+            raise Stage31Error("Retry requires explicit API billing acknowledgement")
+        job = self._job(job_id)
+        with self._lock:
+            if job["status"] != "failed" or job["phase"] not in ("plan", "dimensions"):
+                raise Stage31Error("Only a failed plan or dimensions phase may be retried")
+            phase = job["phase"]
+            if phase == "dimensions" and "plan" not in job["completed_phases"]:
+                raise Stage31Error("No validated plan to preserve")
+            if (job["root"] / ARTIFACTS[phase]).exists():
+                raise Stage31Error("Validated artifact already exists; cannot overwrite it")
+            changes = {}
+            for key in ("analysis_provider", "analysis_model", "reasoning_effort",
+                        "analysis_max_output_tokens"):
+                if key in body:
+                    changes[key] = body[key]
+            payload = {**job["config"], **changes,
+                       "source": (job["root"] / "SKILL.md").read_text(encoding="utf8"),
+                       "acknowledge_api_billing": True}
+            new_config = validate_request(payload)
+            secrets = self._select_keys(body, new_config)
+            new_config.pop("source")
+            # Preserve previous call/token accounting and all approved artifacts.
+            (job["root"] / "config.json").write_text(
+                json.dumps(new_config), encoding="utf8")
+            job["config"] = new_config
+            self._credentials[job_id] = secrets
+            job.update(status="queued", error=None, cancel_requested=False)
+        self._pool.submit(self._run, job_id, (phase,))
         return self.status(job_id)
 
     def cancel(self, job_id: str) -> dict:
