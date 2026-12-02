@@ -223,7 +223,7 @@ class Stage31Jobs:
             raise Stage31Error(f"Saved run cannot be verified: {exc}") from None
 
     def resume(self, job_id: str, body: dict) -> dict:
-        """An explicit, budget-preserving authorization to resume a saved job."""
+        """Explicit authorization for the remaining work; never reset usage."""
         if not isinstance(body, dict) or body.get("acknowledge_api_billing") is not True:
             raise Stage31Error("Renewed API billing authorization is required to resume")
         job = self._job(job_id)
@@ -236,42 +236,43 @@ class Stage31Jobs:
                 raise Stage31Error("Provide the matching original source SHA-256 to resume")
             self._validate_recovery(job)
             creds = self._select_keys(body, job["config"])
+            # Do not modify job state or add keys until all preconditions pass.
+            phases_to_run = None
+            finished_phase = None
+            if not job["status"].startswith("awaiting_"):
+                next_index = len(job["completed_phases"])
+                if next_index >= len(PHASES):
+                    raise Stage31Error("No unfinished phase to resume")
+                next_phase = PHASES[next_index]
+                required_approval = ("plan" if next_phase == "dimensions" else
+                                     "dimensions" if next_phase == "scenarios" else
+                                     "scenarios" if next_index >= 3 else None)
+                if required_approval and required_approval not in job["approvals"]:
+                    raise Stage31Error(f"Missing {required_approval} approval for recovery")
+                if next_phase in ("plan", "dimensions"):
+                    candidate = job["root"] / ARTIFACTS[next_phase]
+                    if candidate.exists():
+                        try:
+                            self._validate_outputs(job, next_phase)
+                        except (OSError, ValueError, KeyError, TypeError):
+                            raise Stage31Error(
+                                f"Existing invalid {next_phase} artifact needs manual review")
+                        finished_phase = next_phase
+                if finished_phase is None:
+                    phases_to_run = ((next_phase,) if next_index < 3
+                                     else tuple(PHASES[next_index:]))
             self._credentials[job_id] = creds
-            # Restore approval-gate readiness without starting a model call.
-            if job["status"].startswith("awaiting_"):
-                job["error"] = None
-                self._persist(job)
-                return self.status(job_id)
-            # An interrupted/failed phase may have finished writing its
-            # artifact; validate it before deciding to make another paid call.
-            next_index = len(job["completed_phases"])
-            if next_index >= len(PHASES):
-                raise Stage31Error("No unfinished phase to resume")
-            next_phase = PHASES[next_index]
-            required_approval = ("plan" if next_phase == "dimensions" else
-                                 "dimensions" if next_phase == "scenarios" else
-                                 "scenarios" if next_index >= 3 else None)
-            if required_approval and required_approval not in job["approvals"]:
-                raise Stage31Error(f"Missing {required_approval} approval for recovery")
-            if next_phase in ("plan", "dimensions"):
-                candidate = job["root"] / ARTIFACTS[next_phase]
-                if candidate.exists():
-                    try:
-                        self._validate_outputs(job, next_phase)
-                    except (OSError, ValueError, KeyError, TypeError):
-                        # An invalid draft stays available for inspection, but
-                        # is not overwritten or silently regenerated.
-                        raise Stage31Error(
-                            f"Existing invalid {next_phase} artifact needs manual review")
-                    job["completed_phases"].append(next_phase)
-                    job.update(status=f"awaiting_{next_phase}_approval",
-                               phase=next_phase, error=None)
-                    self._persist(job)
-                    return self.status(job_id)
-            job.update(status="queued", phase=next_phase, error=None,
-                       cancel_requested=False)
+            job["error"] = None
+            if finished_phase is not None:
+                job["completed_phases"].append(finished_phase)
+                job.update(status=f"awaiting_{finished_phase}_approval",
+                           phase=finished_phase)
+            elif phases_to_run is not None:
+                job.update(status="queued", phase=phases_to_run[0],
+                           cancel_requested=False)
             self._persist(job)
-            self._pool.submit(self._run, job_id, tuple(PHASES[next_index:]))
+            if phases_to_run is not None:
+                self._pool.submit(self._run, job_id, phases_to_run)
         return self.status(job_id)
 
     def _select_keys(self, payload: dict, config: dict) -> dict:
