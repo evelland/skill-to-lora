@@ -62,6 +62,7 @@
       ? 'My agent receives support tickets and checks them against our policy.\nIt can draft replies, but must escalate billing disputes to a person.'
       : '# My specialist\nDescribe when to use the skill, how to handle exceptions, and what output is expected.';
     invalidatePlan();
+    updateGenerateButton();
   }
   document.querySelectorAll('[data-kind]').forEach((button) => {
     button.addEventListener('click', () => pickKind(button.dataset.kind));
