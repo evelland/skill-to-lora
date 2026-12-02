@@ -37,8 +37,9 @@ bash scripts/checkpoint.sh
 This should perform: import/compile, supported CLI help, browser JavaScript
 syntax (if Node is installed), all offline unit/integration tests, and a small
 original synthetic demo fixture. The Stage 3.1 mock pipeline test exercises
-dimensions -> scenarios -> demonstrations -> verification -> pair review ->
-screening -> audit -> diagnostic report -> call-budget planning. The localhost
+SKILL.md -> grounded plan -> dimensions -> scenarios -> demonstrations ->
+verification -> pair review -> screening -> audit -> diagnostic report ->
+call-budget planning. The localhost
 job tests exercise billing gates, pause/resume and saved approvals.
 
 **Gate A passes only if** there are zero test failures and no unexpected
