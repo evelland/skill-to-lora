@@ -258,6 +258,20 @@ def quota(count):
             'counterfactual':paired}
 
 
+def case_annotation_warnings(candidate):
+    """Warnings for annotation quality; never infer unsupported facts.
+
+    The schema requires a state_facts array but permits it to be empty.
+    An empty annotation must remain visible for human review, rather than
+    invalidating an otherwise structurally usable scenario.
+    """
+    facts = candidate.get('state_facts')
+    if not isinstance(facts, list) or any(
+            not isinstance(x, str) or not x.strip() for x in facts):
+        raise ValueError('Missing/malformed supporting state facts')
+    return ['missing_supporting_state_facts'] if not facts else []
+
+
 def _check_case(c, dims, plan, bucket, *, allow_skill_echo=False):
     prompt = c.get('prompt')
     if not isinstance(prompt, str) or not 50 <= len(prompt) <= 8500:
@@ -269,9 +283,7 @@ def _check_case(c, dims, plan, bucket, *, allow_skill_echo=False):
     rules = c.get('rule_ids', [])
     if not rules or not set(rules) <= {r['id'] for r in plan['rules']}:
         raise ValueError('Missing/invalid rule IDs')
-    facts = c.get('state_facts')
-    if not isinstance(facts, list) or not facts or any(not isinstance(x,str) or not x.strip() for x in facts):
-        raise ValueError('Missing supporting state facts')
+    case_annotation_warnings(c)
     return assigns
 
 
@@ -313,6 +325,9 @@ def _candidate(prompt, bucket, assigns, rules, facts, dims, plan, *, origin, pai
          'plan_sha256':dims['plan_sha256'],
          'dimensions_sha256':dims['_file_hash'],
          'generator_model':dims['_model'], 'label_status':'unlabeled'}
+    warnings = case_annotation_warnings(out)
+    if warnings:
+        out['annotation_warnings'] = warnings
     if extra:out.update(extra)
     return out
 
@@ -550,8 +565,11 @@ def screen_checked(skill,plan_path,dim_path,source,out, *, pair_reviews=None):
            row.get('plan_sha256')!=core.sha256_file(plan_path):
             raise ValueError('Verification provenance mismatch')
         issues=[];warnings=[]
-        try:_check_case(row,dims,plan,row['bucket'],allow_skill_echo=(row['bucket']=='override'))
-        except (ValueError,KeyError,TypeError) as exc:issues.append(f'scenario_invalid: {exc}')
+        try:
+            _check_case(row,dims,plan,row['bucket'],allow_skill_echo=(row['bucket']=='override'))
+            warnings.extend(case_annotation_warnings(row))
+        except (ValueError,KeyError,TypeError) as exc:
+            issues.append(f'scenario_invalid: {exc}')
         if LEAK_RE.search(row['prompt']):warnings.append('skill_contract_echo')
         if plan['output_mode']=='json':
             try:
