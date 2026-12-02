@@ -286,7 +286,12 @@ The first bounded implementation is
 [the frozen-scenario replay workflow](STAGE31_COST_REPLAY.md).
 It provides **offline preparation and cost estimation**, separate per-experiment
 ledgers, independent model routing, one-step explicit paid execution,
-validated prefix recovery and an auditable diagnostic subset.
+validated prefix recovery and an auditable diagnostic subset. The
+`experiment_planner` chooses diverse candidate metadata under an optional
+**paid-call budget**, treating whole counterfactual pairs as indivisible and
+model-judge failures as diagnostic hints only. It may recommend leaving
+unused budget when additional examples would repeat known metadata; this is
+*not* an estimated learning curve or proof that more data is unnecessary.
 Nothing launches automatically, uses live pricing by default, or grants
 dataset approval.
 
