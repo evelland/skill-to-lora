@@ -2,7 +2,8 @@
 
 The source, paths, model names and trusted phases are resolved on the server.
 No browser-provided paths, shell snippets or teacher-generated commands execute.
-All artifacts are temporary and disappear when the server shuts down.
+Production-local jobs and their provenance are stored in private directories.
+Credentials are never stored. Resuming requires new billing authorization.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from threading import Lock
 import uuid
 
@@ -91,16 +92,187 @@ def validate_request(payload: dict) -> dict:
 
 
 class Stage31Jobs:
-    """Single-concurrency, in-memory, fail-closed job manager."""
+    """Single-worker localhost manager with private, resumable run manifests.
 
-    def __init__(self, runner=None):
+    The real server defaults to ~/.skill2lora/stage31-jobs. The injected fake
+    test runner retains ephemeral behavior unless an explicit storage_dir is
+    supplied. Stored jobs never contain API credentials.
+    """
+
+    def __init__(self, runner=None, storage_dir=None):
         self._runner = runner
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stage31")
         self._lock = Lock()
         self._jobs: dict[str, dict] = {}
         # Credentials exist only in memory and the one child-process environment.
-        # Never persist them in config.json or return them in API responses.
         self._credentials: dict[str, dict[str, str]] = {}
+        self._storage = (Path(storage_dir).expanduser() if storage_dir is not None
+                         else (Path(os.environ.get("SKILL2LORA_STAGE31_RUNS_DIR",
+                                                   "~/.skill2lora/stage31-jobs")).expanduser()
+                               if runner is None else None))
+        if self._storage is not None:
+            if self._storage.is_symlink():
+                raise Stage31Error("Stage 3.1 storage path must not be a symlink")
+            self._storage.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.chmod(self._storage, 0o700)
+            self._restore_jobs()
+
+    @staticmethod
+    def _write_private(path: Path, data: dict) -> None:
+        """Atomic, owner-readable-only manifest write; never stores credentials."""
+        target = path.with_name(path.name + ".tmp")
+        fd = os.open(target, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf8") as stream:
+            json.dump(data, stream, ensure_ascii=False, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(target, path)
+        os.chmod(path, 0o600)
+
+    def _persist(self, job: dict) -> None:
+        if self._storage is None:
+            return
+        payload = {field: job[field] for field in (
+            "job_id", "status", "phase", "completed_phases", "created_at",
+            "source_sha256", "config", "error", "approvals")}
+        payload["schema_version"] = 1
+        self._write_private(job["root"] / "manifest.json", payload)
+
+    def _restore_jobs(self) -> None:
+        """Do not restart paid work when recovering a previous server process."""
+        for root in sorted(self._storage.glob("*")):
+            if not root.is_dir() or root.is_symlink() or not re.fullmatch(
+                    r"[0-9a-f]{32}", root.name):
+                continue
+            try:
+                data = json.loads((root / "manifest.json").read_text(encoding="utf8"))
+                if (data.get("schema_version") != 1 or data.get("job_id") != root.name
+                        or data.get("status") not in (
+                            "queued", "running", "failed", "interrupted", "cancelled",
+                            "completed", "awaiting_plan_approval",
+                            "awaiting_dimensions_approval", "awaiting_scenarios_approval")
+                        or data.get("phase") not in PHASES
+                        or not isinstance(data.get("config"), dict)
+                        or not isinstance(data.get("completed_phases"), list)
+                        or data["completed_phases"] !=
+                            list(PHASES[:len(data["completed_phases"])])):
+                    continue
+                job = {**data, "root": root, "temp": None,
+                       "cancel_requested": False, "process": None, "rows": None}
+                if job["status"] in ("running", "queued"):
+                    job["status"] = "interrupted"
+                    job["error"] = ("Previous server stopped before this phase completed. "
+                                    "Resume only after confirming no old worker is active.")
+                    self._persist(job)
+                if job["status"] == "completed":
+                    try:
+                        self._validate_outputs(job, "screen")
+                    except (OSError, ValueError, KeyError, TypeError):
+                        job["status"] = "interrupted"
+                        job["error"] = "Saved screen artifact could not be verified"
+                        self._persist(job)
+                self._jobs[job["job_id"]] = job
+            except (OSError, ValueError, KeyError, TypeError):
+                # Corrupt manifests are not promoted into runnable jobs.
+                continue
+
+    def _validate_recovery(self, job: dict) -> None:
+        """Fail closed on altered source, config, approvals, or call ledger."""
+        from skill2lora import stage3_data, stage31_data
+        root = job["root"]
+        try:
+            if sha256((root / "SKILL.md").read_bytes()).hexdigest() != job["source_sha256"]:
+                raise Stage31Error("Source hash mismatch; cannot resume")
+            on_disk = json.loads((root / "config.json").read_text(encoding="utf8"))
+            if on_disk != job["config"]:
+                raise Stage31Error("Run configuration changed; cannot resume")
+            ledger = json.loads((root / "calls.json").read_text(encoding="utf8"))
+            if any(not isinstance(ledger.get(k), int) or ledger[k] < 0
+                   for k in ("calls", "reported_tokens")):
+                raise Stage31Error("Invalid saved call ledger")
+            if (ledger["calls"] > job["config"]["max_api_calls"] or
+                ledger["reported_tokens"] > job["config"]["max_total_tokens"]):
+                raise Stage31Error("Existing usage exceeds the run budget")
+            approved = job["approvals"]
+            if not isinstance(approved, dict):
+                raise Stage31Error("Malformed saved approvals")
+            for phase in ("plan", "dimensions", "scenarios"):
+                if phase not in approved:
+                    continue
+                if phase not in job["completed_phases"]:
+                    raise Stage31Error("Approval references an unfinished phase")
+                artifact = root / ARTIFACTS[phase]
+                if sha256(artifact.read_bytes()).hexdigest() != approved[phase]["sha256"]:
+                    raise Stage31Error(f"{phase} approval hash mismatch; cannot resume")
+            if "plan" in job["completed_phases"]:
+                stage3_data.load_plan(root / "plan.json", root / "SKILL.md")
+            if "dimensions" in job["completed_phases"]:
+                stage31_data._load_dimensions(root / "dimensions.json",
+                                               root / "SKILL.md", root / "plan.json")
+            if "scenarios" in job["completed_phases"]:
+                dims, plan = stage31_data._load_dimensions(
+                    root / "dimensions.json", root / "SKILL.md", root / "plan.json")
+                dims["_file_hash"] = sha256((root / "dimensions.json").read_bytes()).hexdigest()
+                rows, _ = stage31_data._read_cases(root / "scenarios.jsonl", dims, plan)
+                if len(rows) != job["config"]["count"]:
+                    raise Stage31Error("Approved scenario set is incomplete")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            if isinstance(exc, Stage31Error):
+                raise
+            raise Stage31Error(f"Saved run cannot be verified: {exc}") from None
+
+    def resume(self, job_id: str, body: dict) -> dict:
+        """An explicit, budget-preserving authorization to resume a saved job."""
+        if not isinstance(body, dict) or body.get("acknowledge_api_billing") is not True:
+            raise Stage31Error("Renewed API billing authorization is required to resume")
+        job = self._job(job_id)
+        with self._lock:
+            if job["status"] not in (
+                "failed", "interrupted", "awaiting_plan_approval",
+                "awaiting_dimensions_approval", "awaiting_scenarios_approval"):
+                raise Stage31Error("This job cannot be resumed in its current state")
+            if body.get("source_sha256") != job["source_sha256"]:
+                raise Stage31Error("Provide the matching original source SHA-256 to resume")
+            self._validate_recovery(job)
+            creds = self._select_keys(body, job["config"])
+            self._credentials[job_id] = creds
+            # Restore approval-gate readiness without starting a model call.
+            if job["status"].startswith("awaiting_"):
+                job["error"] = None
+                self._persist(job)
+                return self.status(job_id)
+            # An interrupted/failed phase may have finished writing its
+            # artifact; validate it before deciding to make another paid call.
+            next_index = len(job["completed_phases"])
+            if next_index >= len(PHASES):
+                raise Stage31Error("No unfinished phase to resume")
+            next_phase = PHASES[next_index]
+            required_approval = ("plan" if next_phase == "dimensions" else
+                                 "dimensions" if next_phase == "scenarios" else
+                                 "scenarios" if next_index >= 3 else None)
+            if required_approval and required_approval not in job["approvals"]:
+                raise Stage31Error(f"Missing {required_approval} approval for recovery")
+            if next_phase in ("plan", "dimensions"):
+                candidate = job["root"] / ARTIFACTS[next_phase]
+                if candidate.exists():
+                    try:
+                        self._validate_outputs(job, next_phase)
+                    except (OSError, ValueError, KeyError, TypeError):
+                        # An invalid draft stays available for inspection, but
+                        # is not overwritten or silently regenerated.
+                        raise Stage31Error(
+                            f"Existing invalid {next_phase} artifact needs manual review")
+                    job["completed_phases"].append(next_phase)
+                    job.update(status=f"awaiting_{next_phase}_approval",
+                               phase=next_phase, error=None)
+                    self._persist(job)
+                    return self.status(job_id)
+            job.update(status="queued", phase=next_phase, error=None,
+                       cancel_requested=False)
+            self._persist(job)
+            self._pool.submit(self._run, job_id, tuple(PHASES[next_index:]))
+        return self.status(job_id)
 
     def _select_keys(self, payload: dict, config: dict) -> dict:
         incoming = payload.get("api_keys", {})
@@ -125,12 +297,17 @@ class Stage31Jobs:
         request = validate_request(payload)
         secrets = self._select_keys(payload, request)
         with self._lock:
-            if len(self._jobs) >= MAX_JOBS:
-                raise Stage31Error("Local Stage 3.1 job limit reached; restart the worker")
+            if sum(row["status"] in ("queued", "running") for row in self._jobs.values()) >= MAX_JOBS:
+                raise Stage31Error("Local Stage 3.1 active job limit reached")
             if sum(row["status"] in ("queued", "running") for row in self._jobs.values()) >= 2:
                 raise Stage31Error("Local Stage 3.1 worker is busy")
-            temp = TemporaryDirectory(prefix="skill2lora-stage31-")
-            root = Path(temp.name)
+            job_id = uuid.uuid4().hex
+            temp = (TemporaryDirectory(prefix="skill2lora-stage31-")
+                    if self._storage is None else None)
+            root = (Path(temp.name) if temp is not None else self._storage / job_id)
+            if temp is None:
+                root.mkdir(mode=0o700)
+                os.chmod(root, 0o700)
             (root / "SKILL.md").write_text(request.pop("source"), encoding="utf8")
             (root / "config.json").write_text(json.dumps(request), encoding="utf8")
             (root / "calls.json").write_text(json.dumps({"calls": 0, "reported_tokens": 0}), encoding="utf8")
@@ -149,10 +326,10 @@ class Stage31Jobs:
                     from skill2lora.stage3_data import load_plan
                     load_plan(root / "plan.json", root / "SKILL.md")
                 except (ValueError, TypeError, KeyError, OSError):
-                    temp.cleanup()
+                    if temp is not None:
+                        temp.cleanup()
                     raise Stage31Error(
                         "Saved plan does not match the selected SKILL.md or is invalid")
-            job_id = uuid.uuid4().hex
             self._credentials[job_id] = secrets
             self._jobs[job_id] = {
                 "job_id": job_id,
@@ -165,6 +342,7 @@ class Stage31Jobs:
                 "error": None, "approvals": {}, "rows": None,
                 "cancel_requested": False, "process": None,
             }
+            self._persist(self._jobs[job_id])
         if plan_text is None:
             self._pool.submit(self._run, job_id, ("plan",))
         return self.status(job_id)
@@ -258,6 +436,7 @@ class Stage31Jobs:
                     if job["cancel_requested"]:
                         return
                     job.update(status="running", phase=phase)
+                    self._persist(job)
                 self._execute(job, phase)
                 with self._lock:
                     if job["cancel_requested"]:
@@ -276,6 +455,7 @@ class Stage31Jobs:
                     elif phase == "screen":
                         job.update(status="completed")
                         self._credentials.pop(job_id, None)
+                    self._persist(job)
             return
         except Exception as exc:
             with self._lock:
@@ -286,6 +466,7 @@ class Stage31Jobs:
                         detail = detail.replace(secret, "[REDACTED]")
                     job.update(status="failed", error=detail[-550:])
                     self._credentials.pop(job_id, None)
+                    self._persist(job)
 
     def status(self, job_id: str) -> dict:
         job = self._job(job_id)
@@ -309,6 +490,13 @@ class Stage31Jobs:
                 "max_total_tokens": job["config"]["max_total_tokens"],
                 "usage": usage, "created_at": job["created_at"],
                 "error": job["error"],
+                "resumable": job["status"] in ("failed", "interrupted") or (
+                    job["status"].startswith("awaiting_") and
+                    job_id not in self._credentials),
+                "accepted_scenarios": (
+                    sum(1 for line in (job["root"] / "scenarios.jsonl").read_text(
+                        encoding="utf8").splitlines() if line.strip())
+                    if (job["root"] / "scenarios.jsonl").exists() else 0),
             }
 
     def artifact(self, job_id: str, name: str) -> dict:
@@ -343,10 +531,18 @@ class Stage31Jobs:
             actual = sha256(path.read_bytes()).hexdigest()
             if actual != expected:
                 raise Stage31Error("Approval hash mismatch; reload and review the artifact")
+            if self._runner is None and not self._credentials.get(job_id):
+                # The original browser keys do not survive a server restart.
+                # Require an explicit resume/reauthorization before paid work.
+                required = {job["config"][role + "_provider"]
+                            for role in ("analysis", "scenario", "teacher", "judge")}
+                if any(not os.environ.get(PROVIDER_ENV_KEYS[p]) for p in required):
+                    raise Stage31Error("Reauthorize billing using Resume before approving")
             job["approvals"][phase] = {"sha256": actual,
                                         "at": datetime.now(timezone.utc).isoformat()}
-            (job["root"] / "approvals.json").write_text(json.dumps(job["approvals"]), encoding="utf8")
+            self._write_private(job["root"] / "approvals.json", job["approvals"])
             job.update(status="queued")
+            self._persist(job)
         phases = (("dimensions",) if phase == "plan" else
                   ("scenarios",) if phase == "dimensions" else PHASES[3:])
         self._pool.submit(self._run, job_id, phases)
@@ -394,6 +590,7 @@ class Stage31Jobs:
                 json.dumps(original, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
                 encoding="utf8")
             staged.replace(path)
+            self._persist(job)
         return self.artifact(job_id, "dimensions")
 
     def cancel(self, job_id: str) -> dict:
@@ -404,6 +601,7 @@ class Stage31Jobs:
             job["cancel_requested"] = True
             job["status"] = "cancelled"
             self._credentials.pop(job_id, None)
+            self._persist(job)
             child = job.get("process")
             if child is not None and child.poll() is None:
                 child.terminate()
@@ -421,7 +619,8 @@ class Stage31Jobs:
         self._pool.shutdown(wait=True, cancel_futures=True)
         with self._lock:
             for job in self._jobs.values():
-                job["temp"].cleanup()
+                if job["temp"] is not None:
+                    job["temp"].cleanup()
             self._credentials.clear()
 
 
