@@ -287,6 +287,12 @@
 
   // Stage 3.1: explicit, billable local-cloud compilation. No prompts upload.
   function stage31Status(message) { $('stage31-status').textContent = message; }
+  // Never invite credential entry into a static/cloud-hosted workbench.
+  if (!IS_LOCAL) {
+    $('stage31-openai-key').disabled = true;
+    $('stage31-deepseek-key').disabled = true;
+    stage31Status('API-key entry and compilation are disabled on static hosting. Use localhost.');
+  }
   function updateStage31Button() {
     $('start-stage31').disabled = !current.workerReady || current.kind !== 'skill' ||
       $('source-editor').value.trim().length < 100 || !$('stage31-consent').checked ||
