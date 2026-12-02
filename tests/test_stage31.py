@@ -68,10 +68,15 @@ class Stub:
                     'uncertainties':[]}
         if schema_name=='demonstration_check':
             return {'passes':True,'critical_violation':False,'rule_coverage':['R1'],
-                    'violations':[],'rationale':'The demonstration is plausible.'}
+                    'violations':[],'diagnostic_findings':[],
+                    'rationale':'The demonstration is plausible.'}
         if schema_name=='counterfactual_review':
             return {'passes':True,'single_material_change':True,
-                    'both_responses_follow_skill':True,'violations':[],
+                    'both_responses_follow_skill':True,
+                    'fact_a_accounted_for':True,'fact_b_accounted_for':True,
+                    'observed_effect_supported':True,
+                    'observed_effect':'Each answer responds to its specific boundary fact.',
+                    'violations':[],
                     'rationale':'One described input condition differs.'}
         raise AssertionError(schema_name)
 
@@ -637,6 +642,40 @@ Identify code and compatibility problems from the patch evidence.
             cf=[r for r in core.rows_from(screen) if r['bucket']=='counterfactual']
             self.assertEqual(len(cf),4)
             self.assertTrue(all(not r['quality_screen']['passed'] for r in cf))
+
+    def test_pair_judge_requires_both_substituted_facts_to_be_accounted_for(self):
+        class InsensitivePair(Stub):
+            def ask(self, **kwargs):
+                result = super().ask(**kwargs)
+                if kwargs['schema_name']=='counterfactual_review':
+                    result['passes'] = True
+                    result['fact_b_accounted_for'] = False
+                    result['observed_effect_supported'] = False
+                    result['observed_effect'] = 'Both answers ignored the changed fact.'
+                return result
+        with tempfile.TemporaryDirectory() as tmp:
+            plan, dims = self.setup_run(tmp)
+            root = Path(tmp)
+            scenarios = root/'scenarios'
+            d.propose(SKILL,plan,dims,scenarios,Stub(),count=20)
+            demonstrations = root/'demos'
+            old.demonstrate(SKILL,plan,scenarios,demonstrations,Stub())
+            verified = root/'verified'
+            old.verify(SKILL,plan,demonstrations,verified,Stub('independent'))
+            output = root/'pair_review'
+            result = d.verify_pairs(SKILL,plan,dims,verified,output,
+                                    InsensitivePair('pair-judge'))
+            self.assertEqual(result['pairs_pass'], 0)
+            records = [json.loads(line) for line in output.read_text().splitlines()]
+            self.assertTrue(all(r['sensitivity_checked'] is False for r in records))
+            screened = root/'screened'
+            d.screen_checked(SKILL,plan,dims,verified,screened,pair_reviews=output)
+            counterfactuals = [r for r in core.rows_from(screened)
+                               if r['bucket']=='counterfactual']
+            self.assertTrue(all(not r['quality_screen']['passed']
+                                for r in counterfactuals))
+            self.assertTrue(all(r['human_review']['approved'] is False
+                                for r in counterfactuals))
 
     def test_pair_review_provenance_tamper(self):
         with tempfile.TemporaryDirectory() as tmp:
