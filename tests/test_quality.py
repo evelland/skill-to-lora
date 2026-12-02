@@ -1,7 +1,7 @@
 """Offline, provider-free checks for Stage 3.1 verification calibration."""
 import unittest
 
-from skill2lora.quality import grade_judge_response
+from skill2lora.quality import grade_judge_response, meaningful_review_note
 from skill2lora.stage3_teacher import JUDGE_SCHEMA
 from skill2lora.stage31_teacher import PAIR_JUDGE_SCHEMA
 
@@ -76,6 +76,19 @@ class QualityGradingTests(unittest.TestCase):
                 actual = grade_judge_response(faulty)
                 self.assertFalse(actual['passed'])
                 self.assertEqual(actual['disposition'], 'invalid_judge_output')
+
+    def test_review_notes_reject_obvious_placeholders(self):
+        for note in (
+            '',
+            'xxxxxxxxxxxxxxxxxxxx',
+            'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            'approve approve approve approve approve',
+            'test',
+        ):
+            with self.subTest(note=note):
+                self.assertFalse(meaningful_review_note(note))
+        self.assertTrue(meaningful_review_note(
+            'Reviewed the changed line, verified the evidence, and approved.'))
 
     def test_counterfactual_schema_requires_changed_fact_evidence(self):
         props = PAIR_JUDGE_SCHEMA['properties']
