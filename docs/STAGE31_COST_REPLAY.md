@@ -51,19 +51,43 @@ For a new teacher comparison, use `--mode teacher_and_verifier` and explicitly
 select `--teacher-provider` / `--teacher-model`. This copies only the
 frozen scenarios, not the original answers.
 
-### Extra-low-cost diagnostic subset
+### Coverage-balanced, call-budgeted diagnostic selection
 
-When investigating recurring failure patterns, add `--sample-size 6` to
-preparation. The compiler prioritizes previously model-flagged items when
-valid screened artifacts exist and **preserves complete counterfactual pairs**.
-It freezes the selected IDs and the original scenario hash in the manifest.
+Instead of repeatedly selecting whichever examples the previous model judge
+rejected, use the free deterministic planner to balance **declared** rule IDs,
+behavioral dimension values, cross-dimension interactions, bucket types and
+distinct issue categories. Previous verifier judgments may act as triage hints,
+but are *not* ground truth and cannot replace behavioral coverage. If a
+screened snapshot is malformed or has different prompts/source hashes, the
+planner ignores its hints.
+
+Preview a subset without making calls or writing files:
+
+```bash
+python -m skill2lora.replay_experiment plan \
+  --from-job "$SOURCE" --mode verifier_only --call-budget 8
+```
+
+Prepare that same selection with `--call-budget 8` instead of
+`--sample-size`. Alternatively, `--sample-size 6` requests **exactly six**
+examples and preserves whole counterfactual pairs. The two selection options
+are mutually exclusive. A call-budget plan may intentionally stop early
+when no additional metadata features or issue types would be represented,
+rather than spend every allowed call. This does **not** prove no additional
+training benefit is available.
 
 For a 20-case source pilot with two counterfactual pairs, selecting six cases
-with one pair reduces planned verifier calls from **22 to 7**. This is a call
-count comparison, not a reliable price or quality estimate.
+with one pair would require seven verifier requests instead of 22. The actual
+selection may contain a different number of pairs; use the preview's
+`projected_paid_calls` field, not this illustration. Very small budgets may
+select no pair; the replay then skips the pair-review phase entirely. A pair
+is never split across experiments.
 
-Subsets are **for debugging only**. They must not replace a frozen evaluation
-holdout or be used as evidence of generalization. Source files remain untouched.
+Each selection records its source scenario SHA-256, selected IDs, feature
+counts and planned call count. Selection is **for debugging only**: it is not
+a statistically representative sample, independent held-out evaluation,
+a validated estimate of learning gain or a substitute for trusted oracles.
+Original source files are not modified.
 
 
 ## Step 2. Inspect calls, tokens and optional USD estimate (no API calls)
@@ -107,6 +131,7 @@ environment* (never saved in replay files), run:
 python -m skill2lora.replay_experiment run \
   --root "$REPLAY" --phase verification --authorize-billing
 
+# Only when "inspect" reports pair_review as the next phase:
 python -m skill2lora.replay_experiment run \
   --root "$REPLAY" --phase pair_review --authorize-billing
 
