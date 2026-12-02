@@ -107,13 +107,14 @@
             <label class="field-label" for="stage31-deepseek-key">DeepSeek API key</label>
             <input id="stage31-deepseek-key" type="password" autocomplete="off" spellcheck="false" placeholder="optional if configured on server" aria-label="DeepSeek API key">
           </div>
-          <p class="verifier-note">Keys go only to this localhost backend when you click start. They aren't stored in browser storage, job files or Git and are cleared from these fields after submission. Browser extensions or local processes may still access them. Do not use this unauthenticated workbench over the public internet.</p>
+          <p class="verifier-note">Keys go only to this localhost backend when you start or explicitly resume a job. They aren't stored in browser storage, job files or Git and are cleared from these fields after submission. Browser extensions or local processes may still access them. Do not use this unauthenticated workbench over the public internet.</p>
           <label class="stage31-consent"><input type="checkbox" id="stage31-consent"> I authorize paid model requests to the selected external API providers using my credentials.</label>
           <div class="generation-controls">
             <button class="button button-primary" id="start-stage31" type="button" disabled>analyze skill ↵</button>
             <label class="sr-only" for="stage31-jobid">Reconnect by job ID</label>
             <input type="text" spellcheck="false" id="stage31-jobid" placeholder="job ID to reconnect" aria-label="Existing Stage 3.1 job ID">
             <button type="button" id="stage31-reconnect" class="button button-outline">reconnect</button>
+            <button type="button" id="stage31-resume" class="button button-outline" disabled>resume · authorize calls</button>
             <button type="button" id="stage31-cancel" class="button button-outline" disabled>stop job</button>
           </div>
           <div class="generation-footer">
