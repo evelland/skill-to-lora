@@ -6,6 +6,7 @@ human-review records. API billing is gated by the manager and a call ledger.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import hashlib
 import os
@@ -155,9 +156,23 @@ def main(argv=None) -> int:
         print("Expected a trusted job directory and one phase", file=sys.stderr)
         return 2
     root, phase = Path(args[0]), args[1]
-    result = run_phase(root, phase)
-    print(json.dumps(result, ensure_ascii=False), flush=True)
-    return 0
+    # A subprocess may outlive a crashed localhost parent. Hold the lock in
+    # the worker process (not the parent) so recovery cannot submit overlapping
+    # paid requests to the same run while the previous worker is still active.
+    fd = os.open(root / ".worker.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "w") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Job worker already active; no additional request submitted.",
+                  file=sys.stderr)
+            return 3
+        try:
+            result = run_phase(root, phase)
+            print(json.dumps(result, ensure_ascii=False), flush=True)
+            return 0
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 if __name__ == "__main__":
