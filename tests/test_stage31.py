@@ -645,6 +645,23 @@ Identify code and compatibility problems from the patch evidence.
             review=root/'review.jsonl';old.review_template(screened,review)
             self.assertFalse(any(r['human_review']['approved'] for r in core.rows_from(review)))
 
+            # The same real intermediate artifacts feed the offline planner and
+            # diagnostics. This guards the entire text-only compiler handoff,
+            # not merely independently constructed fixtures.
+            from skill2lora.experiment_planner import plan_selection
+            from skill2lora.quality_report import summarize
+            planned=plan_selection(
+                core.rows_from(scenarios,require_response=False),
+                screened=core.rows_from(screened),call_budget=8)
+            self.assertLessEqual(planned['projected_paid_calls'],8)
+            self.assertGreater(len(planned['selected_ids']),0)
+            self.assertEqual(planned['selected_pair_tags'] != [],
+                             'counterfactual' in planned['selected_bucket_counts'])
+            diagnosis=summarize(core.rows_from(screened))
+            self.assertEqual(diagnosis['total'],20)
+            self.assertEqual(diagnosis['training_eligibility'],'not_determined')
+            self.assertEqual(diagnosis['coverage_requests']['recorded'],20)
+
     def test_screen_rejects_invented_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             plan,dims=self.setup_run(tmp)
