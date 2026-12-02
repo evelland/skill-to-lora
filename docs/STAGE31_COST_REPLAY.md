@@ -18,7 +18,7 @@ For N frozen scenarios and P counterfactual pairs:
 
 The actual total may be higher if calls fail, time out or outputs are
 incomplete. Replay intentionally does **not** retry automatically. The
-existing \`BudgetedTeacher\` limits calls and provider-reported tokens, not
+existing `BudgetedTeacher` limits calls and provider-reported tokens, not
 actual dollars; reported usage may omit some billable attempts.
 
 This is intended to separate generator questions ("did the teacher write a
@@ -29,7 +29,7 @@ pass rate is still not independent evidence of accuracy.
 
 ## Step 1. Prepare a private snapshot (no API calls)
 
-\`\`\`bash
+```bash
 SOURCE="$HOME/.skill2lora/stage31-jobs/<completed-job-id>"
 REPLAY="$HOME/.skill2lora/replays/judge-calibration-v1"
 
@@ -38,7 +38,7 @@ python -m skill2lora.replay_experiment prepare \
   --mode verifier_only \
   --judge-provider openai --judge-model YOUR_VERIFIER_MODEL \
   --max-tokens 80000
-\`\`\`
+```
 
 Preparation checks the original completed manifest, approval SHA-256 hashes,
 source/plan/dimension provenance, scenario count, pair integrity, and
@@ -47,48 +47,63 @@ artifacts and (for verifier-only) previous teacher outputs. It **never**
 copies keys, usage counters, or previous verifier decisions, and makes a new
 ledger with zero recorded calls. The original completed job is untouched.
 
-For a new teacher comparison, use \`--mode teacher_and_verifier\` and explicitly
-select \`--teacher-provider\` / \`--teacher-model\`. This copies only the
+For a new teacher comparison, use `--mode teacher_and_verifier` and explicitly
+select `--teacher-provider` / `--teacher-model`. This copies only the
 frozen scenarios, not the original answers.
+
+### Extra-low-cost diagnostic subset
+
+When investigating recurring failure patterns, add `--sample-size 6` to
+preparation. The compiler prioritizes previously model-flagged items when
+valid screened artifacts exist and **preserves complete counterfactual pairs**.
+It freezes the selected IDs and the original scenario hash in the manifest.
+
+For a 20-case source pilot with two counterfactual pairs, selecting six cases
+with one pair reduces planned verifier calls from **22 to 7**. This is a call
+count comparison, not a reliable price or quality estimate.
+
+Subsets are **for debugging only**. They must not replace a frozen evaluation
+holdout or be used as evidence of generalization. Source files remain untouched.
+
 
 ## Step 2. Inspect calls, tokens and optional USD estimate (no API calls)
 
-\`\`\`bash
+```bash
 python -m skill2lora.replay_experiment inspect --root "$REPLAY"
-\`\`\`
+```
 
-\`projected_paid_calls\` is exactly N+P for verifier-only and 2N+P for a
+`projected_paid_calls` is exactly N+P for verifier-only and 2N+P for a
 teacher-and-verifier replay. The token projection uses **actual source-job
-per-example reported usage** when it exists. Missing usage produces \`null\`
+per-example reported usage** when it exists. Missing usage produces `null`
 rather than a fabricated token estimate.
 
 For an **optional** USD approximation, write a local JSON rate card containing
 your current, manually verified per-million-token rates:
 
-\`\`\`json
+```json
 {
   "openai:YOUR_VERIFIER_MODEL": {
     "input_usd_per_million": "YOUR_RATE_HERE",
     "output_usd_per_million": "YOUR_RATE_HERE"
   }
 }
-\`\`\`
+```
 
-Replace each \`YOUR_RATE_HERE\` with a numeric string and ensure the model
+Replace each `YOUR_RATE_HERE` with a numeric string and ensure the model
 identity exactly matches the requested provider:model. Then inspect with
-\`--rates rates.json\`, or supply \`--rates\` during preparation.
+`--rates rates.json`, or supply `--rates` during preparation.
 
 **Do not treat the USD figure as a hard spending limit.** Model changes,
 prompt revisions, unreported failures, hidden reasoning, cache tiers,
 provider revisions and input sizes can all affect charges. Where required
-pricing or token usage is missing, the total remains \`null\`.
+pricing or token usage is missing, the total remains `null`.
 
 ## Step 3. Run one explicitly authorized phase at a time
 
 With the selected provider API key available in the *local process
 environment* (never saved in replay files), run:
 
-\`\`\`bash
+```bash
 python -m skill2lora.replay_experiment run \
   --root "$REPLAY" --phase verification --authorize-billing
 
@@ -97,10 +112,10 @@ python -m skill2lora.replay_experiment run \
 
 python -m skill2lora.replay_experiment run \
   --root "$REPLAY" --phase screen
-\`\`\`
+```
 
-For a teacher+verifier replay, first run \`--phase demonstrations
---authorize-billing\`.
+For a teacher+verifier replay, first run `--phase demonstrations
+--authorize-billing`.
 
 Each invocation executes one phase only. Before billing, it checks
 authorization, phase order, frozen input digests, existing completed output
@@ -112,7 +127,7 @@ final output remains **screened candidate data, not approved training data**.
 If a paid phase was interrupted and left a partial JSONL file, inspect it
 first. To continue from a validated prefix rather than repaying for all
 earlier successful examples, explicitly pass **both**
-\`--authorize-billing --resume-partial\`. The underlying research functions
+`--authorize-billing --resume-partial`. The underlying research functions
 validate the saved prefix, maintain their source SHA/provenance checks and
 skip already accepted records. The screen stage is offline but is not
 automatically overwritten after a partial failure.
@@ -122,11 +137,11 @@ background jobs are scheduled. Paid phases may still exceed estimates.
 
 ## Step 4. Compare two runs without paying again
 
-\`\`\`bash
+```bash
 python -m skill2lora.quality_report \
   "$REPLAY/screened.jsonl" \
   --baseline "$SOURCE/screened.jsonl"
-\`\`\`
+```
 
 The report compares identical prompts, separates *same answer* vs *changed
 answer* model-judge flips, and marks all changes as unverified signals rather
@@ -146,7 +161,7 @@ than quality improvement.
 
 Offline validation:
 
-\`\`\`bash
+```bash
 python -m unittest discover -s tests -v
 node --check apps/web/app.js
-\`\`\`
+```
