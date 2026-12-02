@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import time
 import urllib.error
 import urllib.request
 
@@ -67,6 +66,12 @@ class ProviderTeacher:
             if self.effort != "none":
                 body["reasoning"] = {"effort": self.effort}
         else:
+            # DeepSeek's JSON-mode guidance requires a clear JSON instruction.
+            # Keep that explicit even when the transport supplies json_schema.
+            body["instructions"] += (
+                "\nReturn exactly one valid JSON object conforming to the schema. "
+                "Do not add prose, markdown fences, or explanatory text."
+            )
             # DeepSeek Responses accepts none/low/high/max; medium maps to high.
             body["reasoning"] = {
                 "effort": "high" if self.effort == "medium" else self.effort
@@ -92,27 +97,18 @@ class ProviderTeacher:
                 headers={"Authorization": "Bearer " + key,
                          "Content-Type": "application/json"},
             )
-            for attempt in range(2):
-                try:
-                    with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                        result = json.load(resp)
-                    break
-                except urllib.error.HTTPError as exc:
-                    # Never echo the provider response body, which may contain
-                    # confidential context or a reflected credential.
-                    if exc.code in (429, 500, 502, 503, 504) and attempt == 0:
-                        time.sleep(1)
-                        continue
-                    raise TeacherError(
-                        f"{self.provider} request failed: HTTP {exc.code}"
-                    ) from None
-                except (TimeoutError, urllib.error.URLError):
-                    if attempt == 0:
-                        time.sleep(1)
-                        continue
-                    raise TeacherError(
-                        f"{self.provider} connection error"
-                    ) from None
+            # One explicit user-authorized request per logical call. Transient
+            # HTTP errors are surfaced instead of hidden, potentially billable retries.
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    result = json.load(resp)
+            except urllib.error.HTTPError as exc:
+                # Do not echo provider response bodies or reflected credentials.
+                raise TeacherError(
+                    f"{self.provider} request failed: HTTP {exc.code}") from None
+            except (TimeoutError, urllib.error.URLError):
+                raise TeacherError(
+                    f"{self.provider} connection error") from None
         if not isinstance(result, dict):
             raise TeacherError("Provider returned an invalid response")
         # Preserve chargeable token counts even when generation is incomplete.

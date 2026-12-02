@@ -62,6 +62,7 @@ class ProviderTests(unittest.TestCase):
                 self.assertNotIn("strict", body["text"]["format"])
                 self.assertEqual(body["text"]["format"]["schema"], SCHEMA)
                 self.assertNotIn("store", body)
+                self.assertIn("exactly one valid JSON object", body["instructions"])
 
     def test_urls_are_fixed_and_credentials_are_headers_only(self):
         self.assertEqual(set(PROVIDER_URLS), {"openai", "deepseek"})
