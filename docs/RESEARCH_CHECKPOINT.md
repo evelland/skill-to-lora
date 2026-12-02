@@ -5,6 +5,16 @@ checkpoint freezes the current *single-turn-text* compiler and cost-aware
 diagnostic path. It does not claim arbitrary-agent skill support or validated
 student-model generalization.
 
+**Current status (2026-12-02):** The user reported that all offline tests pass
+locally on the checkpoint code (around `514fe955`). Documentation-only handoff
+commits followed. This is **not** a verified GitHub Actions pass for the latest
+head. The next research step is the bounded **Gate B compiler pilot**, with
+explicit billing consent if any model calls are necessary.
+
+**Starting in a new chat?** Read [SESSION_HANDOFF.md](SESSION_HANDOFF.md) first
+for branch/PR information, recent decisions, budget constraints, and the
+exact next action. This document remains the canonical detailed roadmap.
+
 ## Scope of the checkpoint
 
 Implemented and to be exercised together:
@@ -107,7 +117,8 @@ Do not scale data generation based only on teacher/judge agreement.
 
 ## Overall development plan, post-checkpoint
 
-1. **Now:** Freeze features, pass Gate A, then run one bounded Gate B pilot
+1. **Now:** Maintain feature freeze; local Gate A tests are user-confirmed,
+   independently verify the new head if needed, then run one bounded Gate B pilot
 2. **Next:** Validate across skill archetypes and build *only* the concrete
    independent verifier(s) Gate C reveals are necessary
 3. **Then:** Demonstrate student value with Gate D and choose training-data
