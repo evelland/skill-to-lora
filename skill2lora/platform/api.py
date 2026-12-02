@@ -1,0 +1,77 @@
+"""Local-only preview server. No authentication; MUST NOT be internet-exposed."""
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+
+from .contracts import SpecError, SpecRequest, describe, preview
+
+MAX_BODY_BYTES = 180_000
+SITE = Path(__file__).resolve().parents[2] / "apps" / "web" / "index.html"
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _json(self, status: int, payload: dict):
+        content = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(content)
+
+    def do_GET(self):
+        if self.path == "/health":
+            self._json(200, {"status": "ok", "mode": "local_preview"})
+        elif self.path == "/":
+            page = SITE.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(page)
+        else:
+            self._json(404, {"error": "not_found"})
+
+    def do_POST(self):
+        if self.path not in ("/v1/specs/inspect", "/v1/compilations/preview"):
+            self._json(404, {"error": "not_found"})
+            return
+        if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+            self._json(415, {"error": "content_type_must_be_json"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self._json(400, {"error": "invalid_content_length"})
+            return
+        if not 0 < length <= MAX_BODY_BYTES:
+            self._json(413, {"error": "invalid_payload_size"})
+            return
+        try:
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise SpecError("expected a JSON object")
+            request = SpecRequest(source=body.get("source", ""),
+                                  kind=body.get("kind", "skill"),
+                                  method=body.get("method", "auto"))
+            output = describe(request) if self.path.endswith("/inspect") else preview(request)
+        except (ValueError, TypeError) as error:
+            self._json(400, {"error": "invalid_request", "detail": str(error)})
+            return
+        self._json(200, output)
+
+
+def serve(port=8000):
+    if not 0 < port < 65536:
+        raise ValueError("port must be between 1 and 65535")
+    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
+        print(f"Skill-to-LoRA preview: http://127.0.0.1:{port}", flush=True)
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    serve()

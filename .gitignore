@@ -1,7 +1,32 @@
+# Python
 .venv/
+venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
-runs/
-.DS_Store
+.mypy_cache/
+.ruff_cache/
 *.egg-info/
+
+# experiments / generated outputs
+runs/
+outputs/
+checkpoints/
+artifacts/
+models/
+wandb/
+mlruns/
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.bin
+
+# credentials and machine-specific files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.DS_Store
+.vscode/
