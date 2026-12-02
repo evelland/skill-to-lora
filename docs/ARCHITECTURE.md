@@ -20,7 +20,7 @@ The platform must humanize the interface without hiding uncertainty, API costs, 
          └──────────┬────────────┘
                     │
          ┌──────────▼────────────┐
-         │ skill/data compiler   │  ← draft PR #6 (stacked on #5)
+         │ skill/data compiler   │  ← localhost Stage 3.1 (in main)
          │ analyze → scenarios   │
          │ teacher → verification│
          └──────────┬────────────┘
@@ -53,12 +53,14 @@ LoRA is the tested training mechanism. Direct weight-space programming is a *sep
 
 Skill source text, external prompts and tool outputs are untrusted. A teacher's proposed demonstration must not become approved training data merely because a second model agrees. Keep provenance, source-group splits, counterfactual-pair integrity and independent evaluation. Public release requires compatible model revision, license review, performance/regression results and rollback/limitations.
 
-## Current implementation status (development branches, not `main`)
+## Current implementation status (December 2026)
 
-1. `skill2lora/core.py` and `fixture.py`: original synthetic data, LoRA training and three-arm exact-JSON evaluation.
-2. Draft PR #5: imports authentic Stage 2–3.1 research sources, test fixtures, CLI entrypoints and provenance checks.
-3. Draft PR #6 (stacked on #5): localhost Stage 3.1 compilation worker, three review/approval gates, provider-neutral model calls, token/call controls, diagnostics and unapproved candidate handoff. This is not the legacy `core.distill` endpoint.
-4. **Not implemented:** authenticated hosted processing or a multi-user durable job queue, automated arbitrary-skill ground truth, independent held-out validation for arbitrary agents, finished weight-patch methods, or specialist delivery.
+1. `skill2lora/core.py` and `fixture.py`: original synthetic-data LoRA demo and three-arm evaluation.
+2. Stage 2–3.1 research source and localhost Stage 3.1 compiler are in `main`; plans, dimensions, scenario candidates, demonstrations and independent model-judge checks run behind explicit billing/review checkpoints.
+3. Draft PR #8 adds quality diagnostics and a **model-free learning blueprint**. The blueprint separately records universal requirements, varying dimensions, unmapped rules and declared coverage gaps. It currently supports **single-turn text** candidates only; it does not infer runtime requirements or oracle availability.
+4. **Not implemented:** general tool/trajectory supervision, trusted oracle discovery, authenticated hosted jobs or a multi-user queue, reliable automatic arbitrary-skill ground truth, independent held-out validation for arbitrary agents, finished weight-space methods, or specialist delivery.
+
+See [the learning compiler architecture](LEARNING_COMPILER_DESIGN.md) before broadening the synthesis model beyond text-only skill families.
 
 ### Compiler validity boundaries
 
@@ -67,4 +69,4 @@ Skill source text, external prompts and tool outputs are untrusted. A teacher's 
 - **Semantic correctness and training eligibility** require independent evaluation and human review. A generated example, even one passing the machine quality screen, is not automatically approved.
 - Each expensive stage must be explicit, budgeted, and ultimately resumable from verified checkpoints without redoing accepted work.
 
-The current branch has offline test coverage but is not yet proven by a successful, reviewed live end-to-end pilot.
+The Stage 3.1 local pipeline completed a 20-example diagnostic pilot, but its generated responses and model judgments are **not** established ground truth. The research roadmap separates generic capability feasibility, independently verifiable task synthesis, and cross-skill transfer evaluation.
