@@ -227,6 +227,7 @@ class CostAndReplayTests(unittest.TestCase):
                         "".join(d.canonical(r)+"\n" for r in checked))
                 if phase=="pair_review":
                     row={"tag":"cf31-fixture","passed":True,
+                         "source_sha256":_sha(root/"checked.jsonl"),
                          "api_usage":{"input_tokens":100,"output_tokens":50}}
                     (root/"pairs_checked.jsonl").write_text(d.canonical(row)+"\n")
                 if phase=="screen":
@@ -256,6 +257,32 @@ class CostAndReplayTests(unittest.TestCase):
             self.assertEqual(inspect_replay(out)["status"],
                              "complete_candidates_not_training_approved")
             self.assertEqual(inspect_replay(out)["usage"]["calls"],0)
+
+    def test_pair_review_rejects_wrong_metadata_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source=completed_source(tmp)
+            out=Path(tmp)/"metadata-check"
+            prepare_replay(source,out,mode="verifier_only",
+                judge_provider="openai",judge_model="new-judge")
+            def fake_runner(root,phase):
+                if phase=="verification":
+                    demos=core.rows_from(root/"demonstrations.jsonl")
+                    checked=[{**r,"verifier":{"passed":True}} for r in demos]
+                    (root/"checked.jsonl").write_text(
+                        "".join(d.canonical(r)+"\n" for r in checked))
+                elif phase=="pair_review":
+                    wrong={"tag":"unrelated-pair","passed":True,
+                           "source_sha256":"not-the-checked-file"}
+                    (root/"pairs_checked.jsonl").write_text(d.canonical(wrong)+"\n")
+                return {"phase":phase}
+            run_replay_phase(out,"verification",runner=fake_runner,
+                             authorize_billing=True)
+            with self.assertRaisesRegex(ValueError,"pair reviews"):
+                run_replay_phase(out,"pair_review",runner=fake_runner,
+                                 authorize_billing=True)
+            self.assertEqual(inspect_replay(out)["next_phase"],"pair_review")
+            self.assertFalse(json.loads((out/"replay_manifest.json").read_text())
+                             ["completed_output_hashes"].get("pair_review"))
 
     def test_explicit_partial_recovery_and_freeze_completed_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
