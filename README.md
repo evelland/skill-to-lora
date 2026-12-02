@@ -81,3 +81,7 @@ Start `python -m skill2lora.platform.cli serve` after `pip install -e .` (previe
 
 The browser preview and tests **do not require PyTorch**: `python -m pip install -e .`.
 For local generation and training, use `python -m pip install -e ".[teacher]"` on Apple Silicon or supported Linux; on **Intel Macs** use `python -m pip install -e ".[teacher-intel]"` with Python 3.10–3.12. PyTorch stopped publishing official macOS Intel wheels after 2.2.2, so the Intel extra pins a compatible stack. CPU generation on Intel may be slow. Verify the environment with `uname -m` and `python --version`. See [generation integration](docs/GENERATION_INTEGRATION.md).
+
+## Stage 3.1 local compiler (stacked PR #6)
+
+The research-import PR adds the original Stage 3.1 analysis, dimensions, natural/counterfactual proposals, teacher/judge and screening code. The separate Stage 3.1 local compiler PR wires it to a **local-only** gated browser workflow: no prompts JSONL required, two SHA256-bound human approval gates, isolated phase workers, model-call accounting, and the existing data-review queue. This is experimental and uses paid cloud APIs only after explicit consent; Vercel remains static. See [Stage 3.1 local compiler instructions](docs/STAGE31_LOCAL_COMPILER.md).

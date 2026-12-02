@@ -1,4 +1,7 @@
-"""Local-only preview server. No authentication; MUST NOT be internet-exposed."""
+"""Local-only preview server. No authentication; MUST NOT be internet-exposed.
+
+Stage 3.1 endpoints additionally reject non-local Host/Origin values.
+"""
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -7,6 +10,7 @@ from pathlib import Path
 
 from .contracts import SpecError, SpecRequest, describe, preview
 from .generation import JOB_MANAGER, JobError
+from .stage31_jobs import STAGE31_MANAGER, Stage31Error
 
 MAX_BODY_BYTES = 180_000
 WEB_ROOT = Path(__file__).resolve().parents[2] / "apps" / "web"
@@ -19,6 +23,15 @@ ASSETS = {
 
 
 class Handler(BaseHTTPRequestHandler):
+    def _stage31_origin_ok(self) -> bool:
+        # Prevent cross-origin model jobs and DNS rebinding on an unauthenticated
+        # localhost-only development server. No permissive CORS responses.
+        port = self.server.server_port
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        host = self.headers.get("Host", "")
+        origin = self.headers.get("Origin")
+        return host in hosts and (origin is None or origin in {f"http://{h}" for h in hosts})
+
     def _json(self, status: int, payload: dict):
         content = json.dumps(payload).encode("utf-8")
         self.send_response(status)
@@ -42,6 +55,22 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(page)
+        elif self.path.startswith("/v1/stage31-jobs/"):
+            if not self._stage31_origin_ok():
+                self._json(403, {"error": "local_origin_required"})
+                return
+            bits = self.path.split("/")
+            try:
+                if len(bits) == 4 and bits[3]:
+                    self._json(200, STAGE31_MANAGER.status(bits[3]))
+                elif len(bits) == 6 and bits[4] == "artifacts":
+                    self._json(200, STAGE31_MANAGER.artifact(bits[3], bits[5]))
+                elif len(bits) == 5 and bits[4] == "candidates":
+                    self._json(200, STAGE31_MANAGER.candidates(bits[3]))
+                else:
+                    self._json(404, {"error": "not_found"})
+            except Stage31Error as error:
+                self._json(404, {"error": "stage31_artifact_not_ready", "detail": str(error)})
         elif self.path.startswith("/v1/generation-jobs/"):
             bits = self.path.split("/")
             try:
@@ -57,8 +86,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not_found"})
 
     def do_POST(self):
-        if self.path not in ("/v1/specs/inspect", "/v1/compilations/preview", "/v1/generation-jobs"):
+        stage31_route = (self.path == "/v1/stage31-jobs" or
+                         (self.path.startswith("/v1/stage31-jobs/") and
+                          self.path.endswith("/approve")))
+        if self.path not in ("/v1/specs/inspect", "/v1/compilations/preview",
+                              "/v1/generation-jobs") and not stage31_route:
             self._json(404, {"error": "not_found"})
+            return
+        if stage31_route and not self._stage31_origin_ok():
+            self._json(403, {"error": "local_origin_required"})
             return
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
             self._json(415, {"error": "content_type_must_be_json"})
@@ -77,6 +113,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise SpecError("expected a JSON object")
             if self.path == "/v1/generation-jobs":
                 self._json(202, JOB_MANAGER.submit(body))
+                return
+            if self.path == "/v1/stage31-jobs":
+                self._json(202, STAGE31_MANAGER.submit(body))
+                return
+            if stage31_route:
+                bits = self.path.split("/")
+                if len(bits) != 5 or bits[4] != "approve":
+                    raise Stage31Error("Invalid approval endpoint")
+                self._json(202, STAGE31_MANAGER.approve(bits[3], body))
                 return
             request = SpecRequest(source=body.get("source", ""),
                                   kind=body.get("kind", "skill"),

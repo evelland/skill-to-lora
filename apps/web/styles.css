@@ -167,3 +167,19 @@ footer { display: flex; justify-content: space-between; border-top: 1px solid va
   .generation-controls #start-generation { flex: 1 1 100%; }
   .generation-footer { flex-wrap: wrap; }
 }
+
+/* Stage 3.1 remains visually aligned with the original monochrome workbench. */
+#stage31-panel .generation-controls { margin-top: 12px; }
+#stage31-panel .generation-controls input[type="text"],
+#stage31-panel .generation-controls input[type="number"] { min-width: 90px; max-width: 210px; flex: 1 1 150px; }
+#stage31-panel .generation-controls select { min-width: 80px; }
+#stage31-panel .verifier-note { margin: 12px 14px; }
+.stage31-consent { display: flex; align-items: flex-start; gap: 10px; margin: 18px 14px; line-height: 1.6; font-size: 12px; }
+.stage31-consent input { margin-top: 3px; flex: none; }
+.stage31-review { margin: 18px 14px; border: 1px solid var(--line); }
+.stage31-artifact { max-height: 340px; min-height: 100px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; }
+#stage31-panel .action-line { margin: 14px; }
+@media (max-width: 620px) {
+  #stage31-panel .generation-controls input[type="text"],
+  #stage31-panel .generation-controls input[type="number"] { max-width: none; }
+}

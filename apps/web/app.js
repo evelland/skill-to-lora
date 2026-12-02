@@ -6,7 +6,8 @@
   'use strict';
   const $ = (id) => document.getElementById(id);
   const sections = ['define', 'review', 'pipeline'];
-  const current = { kind: 'skill', plan: null, records: [], selected: 0, prompts: [], generated: [], workerReady: false, running: false };
+  const current = { kind: 'skill', plan: null, records: [], selected: 0, prompts: [], generated: [], workerReady: false, running: false,
+    stage31: {id: null, polling: false, artifact: null, screened: [], audit: null} };
   const MAX_CHARS = 80000;
   const MAX_JSONL_BYTES = 5_000_000;
   const MAX_EXAMPLES = 250;
@@ -63,6 +64,7 @@
       : '# My specialist\nDescribe when to use the skill, how to handle exceptions, and what output is expected.';
     invalidatePlan();
     updateGenerateButton();
+    updateStage31Button();
   }
   document.querySelectorAll('[data-kind]').forEach((button) => {
     button.addEventListener('click', () => pickKind(button.dataset.kind));
@@ -208,9 +210,11 @@
       status('Load prompts.jsonl and generate with the local teacher.');
     } catch (_) { $('worker-state').textContent = 'offline'; status('Start: python -m skill2lora.platform.cli serve'); }
     updateGenerateButton();
+    updateStage31Button();
   }
   checkWorker();
   $('source-editor').addEventListener('input', updateGenerateButton);
+  $('source-editor').addEventListener('input', updateStage31Button);
   $('choose-prompts').addEventListener('click', () => $('prompts-file').click());
   $('prompts-file').addEventListener('change', async (event) => {
     const file = event.target.files && event.target.files[0];
@@ -278,6 +282,140 @@
   $('download-raw').addEventListener('click', () => {
     if (current.generated.length) downloadFile('unverified.jsonl',
       current.generated.map(row => JSON.stringify(row)).join('\n') + '\n','application/x-ndjson');
+  });
+
+
+  // Stage 3.1: explicit, billable local-cloud compilation. No prompts upload.
+  function stage31Status(message) { $('stage31-status').textContent = message; }
+  function updateStage31Button() {
+    $('start-stage31').disabled = !current.workerReady || current.kind !== 'skill' ||
+      $('source-editor').value.trim().length < 100 || !$('stage31-consent').checked ||
+      !String($('stage31-teacher').value).trim() || !String($('stage31-judge').value).trim() ||
+      !!current.stage31.id;
+  }
+  $('stage31-consent').addEventListener('change', updateStage31Button);
+  $('stage31-teacher').addEventListener('input', updateStage31Button);
+  $('stage31-judge').addEventListener('input', updateStage31Button);
+  function stage31SetJob(id) {
+    current.stage31.id = id;
+    $('stage31-jobid').value = id;
+    updateStage31Button();
+  }
+  async function stage31Observe() {
+    const currentJob = current.stage31;
+    if (!currentJob.id || currentJob.polling) return;
+    currentJob.polling = true;
+    try {
+      for (let i = 0; i < 1200; i++) {
+        const job = await readJson(await fetch('/v1/stage31-jobs/' + currentJob.id,
+          {cache: 'no-store'}));
+        const usage = job.usage || {};
+        stage31Status('job ' + currentJob.id.slice(0, 8) +
+          ' · ' + job.phase + ' · ' + job.status +
+          ' · calls: ' + (usage.calls ?? '?') + '/' + job.max_api_calls +
+          ' · reported tokens: ' + (usage.reported_tokens ?? '?') + '/' + job.max_total_tokens);
+        if (job.status === 'failed') {
+          throw new Error(job.error || 'Stage 3.1 job failed');
+        }
+        if (job.status === 'awaiting_plan_approval' ||
+            job.status === 'awaiting_dimensions_approval') {
+          const name = job.status === 'awaiting_plan_approval' ? 'plan' : 'dimensions';
+          const artifact = await readJson(await fetch('/v1/stage31-jobs/' + currentJob.id +
+            '/artifacts/' + name, {cache:'no-store'}));
+          currentJob.artifact = artifact;
+          $('stage31-artifact-title').textContent = 'review ' + name + ' · SHA256 ' +
+            artifact.sha256.slice(0, 16) + '…';
+          $('stage31-artifact').textContent = JSON.stringify(artifact.data, null, 2);
+          $('stage31-review').hidden = false;
+          $('stage31-approve').disabled = false;
+          return;
+        }
+        if (job.status === 'completed') {
+          $('stage31-review').hidden = true;
+          const screened = await readJson(await fetch('/v1/stage31-jobs/' +
+            currentJob.id + '/candidates', {cache:'no-store'}));
+          currentJob.screened = screened.rows;
+          installCandidates(screened.rows);
+          $('stage31-download').disabled = false;
+          const audit = await readJson(await fetch('/v1/stage31-jobs/' +
+            currentJob.id + '/artifacts/audit', {cache:'no-store'}));
+          currentJob.audit = audit.data;
+          $('stage31-audit-download').disabled = false;
+          stage31Status(screened.rows.length + ' screened candidates imported into data/ · human review required');
+          location.hash = '#review';
+          return;
+        }
+        await wait(1500);
+      }
+      throw new Error('Polling window expired. Reconnect using the job ID without restarting the job.');
+    } catch (error) {
+      stage31Status('Stage 3.1: ' + error.message);
+      setError('input-error', error.message);
+    } finally {
+      currentJob.polling = false;
+    }
+  }
+  $('start-stage31').addEventListener('click', async () => {
+    if ($('start-stage31').disabled) return;
+    setError('input-error', '');
+    try {
+      const body = {
+        source: $('source-editor').value, kind: current.kind,
+        teacher_model: $('stage31-teacher').value.trim(),
+        judge_model: $('stage31-judge').value.trim(),
+        count: Number($('stage31-count').value),
+        max_api_calls: Number($('stage31-calls').value),
+        max_total_tokens: Number($('stage31-tokens').value),
+        acknowledge_api_billing: $('stage31-consent').checked
+      };
+      // The user must explicitly click; no automatic requests or auto-approval.
+      const job = await readJson(await fetch('/v1/stage31-jobs', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)
+      }));
+      stage31SetJob(job.job_id);
+      stage31Observe();
+    } catch (error) {
+      setError('input-error', error.message);
+      stage31Status(error.message);
+    }
+  });
+  $('stage31-approve').addEventListener('click', async () => {
+    const job = current.stage31, artifact = job.artifact;
+    if (!job.id || !artifact) return;
+    $('stage31-approve').disabled = true;
+    try {
+      await readJson(await fetch('/v1/stage31-jobs/' + job.id + '/approve', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({phase: artifact.name, sha256: artifact.sha256, confirm: true})
+      }));
+      job.artifact = null;
+      $('stage31-review').hidden = true;
+      stage31Observe();
+    } catch (error) {
+      $('stage31-approve').disabled = false;
+      setError('input-error', error.message);
+    }
+  });
+  $('stage31-reconnect').addEventListener('click', () => {
+    if (!IS_LOCAL) { stage31Status('Stage 3.1 jobs require the localhost server.'); return; }
+    const id = $('stage31-jobid').value.trim();
+    if (!/^[0-9a-f]{32}$/.test(id)) {
+      setError('input-error', 'Enter the full 32-character Stage 3.1 job ID.');
+      return;
+    }
+    stage31SetJob(id);
+    stage31Observe();
+  });
+  $('stage31-download').addEventListener('click', () => {
+    if (current.stage31.screened.length) {
+      downloadFile('screened.jsonl', current.stage31.screened.map(x => JSON.stringify(x)).join('\n') + '\n',
+        'application/x-ndjson');
+    }
+  });
+  $('stage31-audit-download').addEventListener('click', () => {
+    if (current.stage31.audit) {
+      downloadFile('audit.json', JSON.stringify(current.stage31.audit, null, 2) + '\n', 'application/json');
+    }
   });
 
   const verdict = (row) => row.human_review && row.human_review.note && row.human_review.note.trim().length >= 16;

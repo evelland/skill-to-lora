@@ -1,0 +1,109 @@
+"""Isolated Stage 3.1 research worker. Only the local manager supplies paths and phases.
+
+Unlike the legacy local-model worker, this calls the actual Stage 3/3.1
+research functions. A model response cannot approve a plan/dimensions or
+human-review records. API billing is gated by the manager and a call ledger.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+
+from skill2lora import stage3_data, stage31_data
+from skill2lora.stage3_teacher import OpenAITeacher
+
+PHASES = ("plan", "dimensions", "scenarios", "demonstrations",
+          "verification", "pair_review", "screen")
+
+
+class BudgetedTeacher:
+    """Fail before excess model calls; record *reported* token usage per call.
+
+    Not a guaranteed monetary cap: unknown input sizes, retries inside the
+    transport, and provider accounting can make actual charges differ.
+    """
+    def __init__(self, model: str, config: dict, ledger: Path, transport_factory=OpenAITeacher):
+        self.model = model
+        self._ledger = ledger
+        self._config = config
+        self._teacher = transport_factory(model, max_output_tokens=config["max_output_tokens"])
+        self.last_usage: dict = {}
+
+    def ask(self, **kwargs) -> dict:
+        counts = json.loads(self._ledger.read_text(encoding="utf8"))
+        if counts["calls"] >= self._config["max_api_calls"]:
+            raise RuntimeError("Stage 3.1 model-call limit reached. No further request sent.")
+        if counts["reported_tokens"] + self._config["max_output_tokens"] > self._config["max_total_tokens"]:
+            raise RuntimeError("Stage 3.1 reported-token allowance exhausted. No further request sent.")
+        # Reserve one call before submitting, so failed requests aren't free retries.
+        counts["calls"] += 1
+        self._ledger.write_text(json.dumps(counts), encoding="utf8")
+        result = self._teacher.ask(**kwargs)
+        self.last_usage = dict(self._teacher.last_usage)
+        usage = self.last_usage
+        reported = usage.get("total_tokens")
+        if not isinstance(reported, int):
+            reported = (usage.get("input_tokens", 0) or 0) + (usage.get("output_tokens", 0) or 0)
+        if not isinstance(reported, int) or reported < 0:
+            raise RuntimeError("Invalid token usage reported by teacher")
+        counts["reported_tokens"] += reported
+        self._ledger.write_text(json.dumps(counts), encoding="utf8")
+        if counts["reported_tokens"] > self._config["max_total_tokens"]:
+            raise RuntimeError("Stage 3.1 token allowance exceeded by the completed request")
+        return result
+
+
+def run_phase(root: Path, phase: str, teacher_factory=BudgetedTeacher) -> dict:
+    if phase not in PHASES:
+        raise ValueError("Unsupported Stage 3.1 phase")
+    root = Path(root)
+    config = json.loads((root / "config.json").read_text(encoding="utf8"))
+    ledger = root / "calls.json"
+    skill = root / "SKILL.md"
+    plan = root / "plan.json"
+    dims = root / "dimensions.json"
+    scenarios = root / "scenarios.jsonl"
+    demos = root / "demonstrations.jsonl"
+    checked = root / "checked.jsonl"
+    pairs = root / "pairs_checked.jsonl"
+    screened = root / "screened.jsonl"
+    teacher = lambda model: teacher_factory(model, config, ledger)
+    if phase == "plan":
+        return stage3_data.analyze(skill, plan, teacher(config["teacher_model"]))
+    if phase == "dimensions":
+        return stage31_data.dimensions(skill, plan, dims, teacher(config["teacher_model"]))
+    if phase == "scenarios":
+        return stage31_data.propose(skill, plan, dims, scenarios,
+                                    teacher(config["teacher_model"]),
+                                    count=config["count"], per_batch=4, resume=True)
+    if phase == "demonstrations":
+        return stage3_data.demonstrate(skill, plan, scenarios, demos,
+                                       teacher(config["teacher_model"]), resume=True)
+    if phase == "verification":
+        return stage3_data.verify(skill, plan, demos, checked,
+                                  teacher(config["judge_model"]), resume=True)
+    if phase == "pair_review":
+        return stage31_data.verify_pairs(skill, plan, dims, checked, pairs,
+                                         teacher(config["judge_model"]), resume=True)
+    if phase == "screen":
+        result = stage31_data.screen_checked(skill, plan, dims, checked, screened,
+                                             pair_reviews=pairs)
+        result["audit"] = stage31_data.audit(screened, dims, out=root / "audit.json")
+        return result
+    raise AssertionError("Unreachable phase")
+
+
+def main(argv=None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 2:
+        print("Expected a trusted job directory and one phase", file=sys.stderr)
+        return 2
+    root, phase = Path(args[0]), args[1]
+    result = run_phase(root, phase)
+    print(json.dumps(result, ensure_ascii=False), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

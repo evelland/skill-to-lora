@@ -1,0 +1,256 @@
+"""Offline tests for Stage 3.1 localhost orchestration and HTTP approval gates.
+
+No network model calls, PyTorch, or secrets are needed.
+"""
+from __future__ import annotations
+
+from hashlib import sha256
+from http.server import ThreadingHTTPServer
+import json
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from skill2lora.platform.api import Handler
+from skill2lora.platform.stage31_jobs import Stage31Error, Stage31Jobs, validate_request
+from skill2lora.platform.stage31_worker import BudgetedTeacher, run_phase
+
+SOURCE = (
+    "# Patch review\n"
+    "Never execute tools or claim that tests were run.\n"
+    "Each finding must cite an exact changed line in the supplied patch.\n"
+    "Return a concise JSON object containing only the requested response fields.\n"
+)
+REQUEST = {
+    "source": SOURCE, "kind": "skill", "teacher_model": "test-teacher",
+    "judge_model": "test-independent-judge", "count": 20,
+    "max_api_calls": 96, "max_total_tokens": 300000,
+    "acknowledge_api_billing": True,
+}
+
+
+def fake_stage(root: Path, phase: str):
+    skill_hash = sha256((root / "SKILL.md").read_bytes()).hexdigest()
+    if phase == "plan":
+        payload = {
+            "name": "patch-review", "skill_sha256": skill_hash, "output_mode": "json",
+            "output_keys": ["verdict", "summary", "findings", "tests_to_run"],
+            "rules": [
+                {"id": "R1", "requirement": "Do not claim execution",
+                 "source_quote": "Never execute tools or claim that tests were run."},
+                {"id": "R2", "requirement": "Ground findings",
+                 "source_quote": "Each finding must cite an exact changed line"},
+            ],
+        }
+        (root / "plan.json").write_text(json.dumps(payload), encoding="utf8")
+    elif phase == "dimensions":
+        plan_hash = sha256((root / "plan.json").read_bytes()).hexdigest()
+        quote = "Each finding must cite an exact changed line"
+        dims = [
+            {"id": "D1", "name": "evidence", "description": "Presence of evidence in patches",
+             "source_quote": quote, "rule_ids": ["R2"],
+             "values": [{"id": "v1", "description": "Sufficient evidence"},
+                        {"id": "v2", "description": "Missing evidence"}]},
+            {"id": "D2", "name": "execution", "description": "Statements about test execution",
+             "source_quote": "Never execute tools or claim that tests were run.",
+             "rule_ids": ["R1"],
+             "values": [{"id": "v1", "description": "No tests executed"},
+                        {"id": "v2", "description": "Tests mentioned"}]},
+        ]
+        (root / "dimensions.json").write_text(json.dumps({
+            "skill_sha256": skill_hash, "plan_sha256": plan_hash,
+            "dimensions": dims, "coverage_risks": [],
+            "universal_requirements": ["R1"],
+        }), encoding="utf8")
+    elif phase == "screen":
+        dims_hash = sha256((root / "dimensions.json").read_bytes()).hexdigest()
+        rows = []
+        for i in range(20):
+            rows.append({
+                "id": f"candidate-{i}", "prompt": "Review a change with concrete evidence",
+                "response": '{"verdict":"needs_context"}',
+                "bucket": "normal", "dimension_values": [
+                    {"dimension_id": "D1", "value_id": "v1"}],
+                "source_group": "fixture", "origin_group": "group" + str(i),
+                "pair_tag": "", "rule_ids": ["R2"],
+                "skill_sha256": skill_hash,
+                "plan_sha256": sha256((root / "plan.json").read_bytes()).hexdigest(),
+                "dimensions_sha256": dims_hash,
+                "verifier": {"passed": i % 2 == 0},
+                "quality_screen": {"passed": i % 2 == 0, "issues": [], "warnings": []},
+                "human_review": {"approved": False, "note": ""},
+            })
+        (root / "screened.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in rows), encoding="utf8")
+        (root / "audit.json").write_text(json.dumps({"count": 20}), encoding="utf8")
+
+
+def wait_for(manager: Stage31Jobs, jid: str, state: str):
+    for _ in range(300):
+        status = manager.status(jid)
+        if status["status"] in (state, "failed"):
+            break
+        time.sleep(.01)
+    if status["status"] != state:
+        raise AssertionError(f"Expected {state}; got {status}")
+    return status
+
+
+class BudgetTests(unittest.TestCase):
+    def test_ack_model_count_budget_validation(self):
+        validate_request(REQUEST)
+        for altered in [
+            {"acknowledge_api_billing": False},
+            {"judge_model": "test-teacher"}, {"count": 12},
+            {"teacher_model": "test teacher"}, {"max_api_calls": 1000},
+            {"max_total_tokens": 0}, {"kind": "harness"},
+        ]:
+            with self.subTest(altered=altered), self.assertRaises(Stage31Error):
+                validate_request({**REQUEST, **altered})
+
+    def test_model_call_ledger_blocks_extra_calls(self):
+        class FakeRemote:
+            def __init__(self, model, max_output_tokens):
+                self.model = model
+                self.last_usage = {"input_tokens": 40, "output_tokens": 30}
+            def ask(self, **kwargs):
+                return {"ok": True}
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "calls.json"
+            path.write_text(json.dumps({"calls": 0, "reported_tokens": 0}))
+            conf = {"max_api_calls": 2, "max_total_tokens": 10000,
+                    "max_output_tokens": 4000}
+            worker = BudgetedTeacher("test-teacher", conf, path, FakeRemote)
+            self.assertEqual(worker.ask(instructions="x", user="y"), {"ok": True})
+            worker.ask(instructions="x", user="y")
+            with self.assertRaisesRegex(RuntimeError, "call limit"):
+                worker.ask(instructions="x", user="y")
+            self.assertEqual(json.loads(path.read_text()),
+                             {"calls": 2, "reported_tokens": 140})
+
+    def test_worker_rejects_unknown_phase(self):
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            run_phase(Path("/unused"), "some-shell-command")
+
+
+class StateMachineTests(unittest.TestCase):
+    def setUp(self):
+        self.manager = Stage31Jobs(runner=fake_stage)
+        self.addCleanup(self.manager.shutdown)
+
+    def test_full_pipeline_requires_two_digest_bound_approvals(self):
+        jid = self.manager.submit(REQUEST)["job_id"]
+        wait_for(self.manager, jid, "awaiting_plan_approval")
+        self.assertNotIn("dimensions", self.manager.status(jid)["completed_phases"])
+        with self.assertRaises(Stage31Error):
+            self.manager.candidates(jid)
+        with self.assertRaises(Stage31Error):
+            self.manager.artifact(jid, "dimensions")
+        plan = self.manager.artifact(jid, "plan")
+        with self.assertRaisesRegex(Stage31Error, "Approval hash mismatch"):
+            self.manager.approve(jid, {"phase": "plan", "sha256": "0"*64, "confirm": True})
+        with self.assertRaisesRegex(Stage31Error, "Approval requires"):
+            self.manager.approve(jid, {"phase": "plan", "sha256": plan["sha256"]})
+        self.manager.approve(jid, {"phase": "plan", "sha256": plan["sha256"], "confirm": True})
+        wait_for(self.manager, jid, "awaiting_dimensions_approval")
+        with self.assertRaises(Stage31Error):
+            self.manager.approve(jid, {"phase": "plan", "sha256": plan["sha256"], "confirm": True})
+        dimension = self.manager.artifact(jid, "dimensions")
+        self.assertEqual(len(dimension["data"]["dimensions"]), 2)
+        self.manager.approve(jid, {"phase": "dimensions", "sha256": dimension["sha256"],
+                                   "confirm": True})
+        end = wait_for(self.manager, jid, "completed")
+        self.assertEqual(end["completed_phases"], list(("plan", "dimensions",
+            "scenarios", "demonstrations", "verification", "pair_review", "screen")))
+        rows = self.manager.candidates(jid)["rows"]
+        self.assertEqual(len(rows), 20)
+        self.assertTrue(rows[0]["verifier"]["passed"])
+        self.assertFalse(rows[1]["verifier"]["passed"])
+        self.assertFalse(any(row["human_review"]["approved"] for row in rows))
+        self.assertEqual(self.manager.artifact(jid, "audit")["data"]["count"], 20)
+
+    def test_missing_key_denies_billed_submission(self):
+        with patch.dict("os.environ", {}, clear=True):
+            real = Stage31Jobs()
+            self.addCleanup(real.shutdown)
+            with self.assertRaisesRegex(Stage31Error, "OPENAI_API_KEY"):
+                real.submit(REQUEST)
+
+    def test_failed_phase_is_not_auto_approved(self):
+        def fail(root, phase):
+            if phase == "dimensions":
+                raise RuntimeError("Remote teacher failed")
+            return fake_stage(root, phase)
+        alt = Stage31Jobs(runner=fail)
+        self.addCleanup(alt.shutdown)
+        jid = alt.submit(REQUEST)["job_id"]
+        wait_for(alt, jid, "awaiting_plan_approval")
+        p = alt.artifact(jid, "plan")
+        alt.approve(jid, {"phase": "plan", "sha256": p["sha256"], "confirm": True})
+        end = wait_for(alt, jid, "failed")
+        self.assertIn("Remote teacher failed", end["error"])
+        with self.assertRaises(Stage31Error):
+            alt.candidates(jid)
+
+
+class HttpTests(unittest.TestCase):
+    def setUp(self):
+        self.manager = Stage31Jobs(runner=fake_stage)
+        self.patch = patch("skill2lora.platform.api.STAGE31_MANAGER", self.manager)
+        self.patch.start()
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        self.addCleanup(self._cleanup)
+
+    def _cleanup(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.patch.stop()
+        self.manager.shutdown()
+
+    def get(self, route):
+        with urlopen(self.url + route) as reply:
+            return reply.status, json.load(reply)
+
+    def post(self, route, body, headers=None):
+        req = Request(self.url + route, data=json.dumps(body).encode(), method="POST",
+            headers={"Content-Type": "application/json", **(headers or {})})
+        with urlopen(req) as reply:
+            return reply.status, json.load(reply)
+
+    def test_browser_approval_routes_and_origin_protection(self):
+        with self.assertRaises(HTTPError) as bad:
+            self.post("/v1/stage31-jobs", REQUEST,
+                      headers={"Origin": "https://untrusted.example"})
+        self.assertEqual(bad.exception.code, 403)
+        code, created = self.post("/v1/stage31-jobs", REQUEST)
+        self.assertEqual(code, 202)
+        jid = created["job_id"]
+        wait_for(self.manager, jid, "awaiting_plan_approval")
+        code, doc = self.get(f"/v1/stage31-jobs/{jid}/artifacts/plan")
+        self.assertEqual(code, 200)
+        self.assertEqual(doc["name"], "plan")
+        code, accepted = self.post(f"/v1/stage31-jobs/{jid}/approve",
+                                  {"phase": "plan", "sha256": doc["sha256"], "confirm": True})
+        self.assertEqual(code, 202)
+        wait_for(self.manager, jid, "awaiting_dimensions_approval")
+        _, dimension = self.get(f"/v1/stage31-jobs/{jid}/artifacts/dimensions")
+        self.post(f"/v1/stage31-jobs/{jid}/approve", {
+            "phase": "dimensions", "sha256": dimension["sha256"], "confirm": True})
+        wait_for(self.manager, jid, "completed")
+        code, rows = self.get(f"/v1/stage31-jobs/{jid}/candidates")
+        self.assertEqual(code, 200)
+        self.assertEqual(len(rows["rows"]), 20)
+        self.assertFalse(rows["rows"][0]["human_review"]["approved"])
+
+
+if __name__ == "__main__":
+    unittest.main()

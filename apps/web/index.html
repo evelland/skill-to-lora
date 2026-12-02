@@ -63,6 +63,48 @@
           </div>
           <div class="generation-footer"><span class="tiny-meta" id="generation-status" role="status" aria-live="polite">Requires local Python worker; Vercel hosts the static UI.</span><button class="button button-text" id="download-raw" type="button" disabled>↓ unverified.jsonl</button></div>
         </div>
+        <div class="generation-panel" id="stage31-panel">
+          <div class="card-bar"><span class="panel-label">$ compile / stage 3.1</span><span class="tiny-meta">LOCALHOST ONLY · CLOUD API</span></div>
+          <p class="verifier-note">Start from SKILL.md without a prompts file. Uses the original cloud teacher and independent model judge. Plan and dimensions require separate human approval before scenario generation.</p>
+          <div class="generation-controls">
+            <label class="field-label" for="stage31-teacher">teacher</label>
+            <input id="stage31-teacher" type="text" spellcheck="false" value="gpt-6.2-astra" aria-label="Stage 3.1 teacher model">
+            <label class="field-label" for="stage31-judge">judge</label>
+            <input id="stage31-judge" type="text" spellcheck="false" value="gpt-6.2-sol" aria-label="Independent verifier model">
+            <label class="field-label" for="stage31-count">examples</label>
+            <select id="stage31-count" aria-label="Stage 3.1 examples">
+              <option value="20" selected>20</option><option value="30">30</option>
+              <option value="40">40</option><option value="50">50</option>
+            </select>
+          </div>
+          <div class="generation-controls">
+            <label class="field-label" for="stage31-calls">call ceiling</label>
+            <input id="stage31-calls" type="number" min="20" max="120" value="96" aria-label="Maximum model-level calls">
+            <label class="field-label" for="stage31-tokens">reported token ceiling</label>
+            <input id="stage31-tokens" type="number" min="50000" max="500000" step="10000" value="300000" aria-label="Reported token ceiling">
+          </div>
+          <p class="verifier-note">Model IDs must be accessible through your own API key. Limits are stop conditions, not guaranteed dollar caps; input size and provider retries affect costs. No training or human approvals are automatic.</p>
+          <label class="stage31-consent"><input type="checkbox" id="stage31-consent"> I authorize paid cloud teacher/judge calls for this job using my local OPENAI_API_KEY.</label>
+          <div class="generation-controls">
+            <button class="button button-primary" id="start-stage31" type="button" disabled>analyze skill ↵</button>
+            <label class="sr-only" for="stage31-jobid">Reconnect by job ID</label>
+            <input type="text" spellcheck="false" id="stage31-jobid" placeholder="job ID to reconnect" aria-label="Existing Stage 3.1 job ID">
+            <button type="button" id="stage31-reconnect" class="button button-outline">reconnect</button>
+          </div>
+          <div class="generation-footer">
+            <span class="tiny-meta" id="stage31-status" role="status" aria-live="polite">Plan → approve → dimensions → approve → generate → verify → review.</span>
+          </div>
+          <div id="stage31-review" class="stage31-review" hidden>
+            <div class="card-bar"><span class="panel-label" id="stage31-artifact-title">review source-grounded plan</span><span class="state-pill">HUMAN GATE</span></div>
+            <p class="verifier-note">Review the full proposed JSON below for unsupported rules, missed constraints, ambiguous requirements and counterfactual coverage before proceeding. Approval authorizes the next billed phase.</p>
+            <pre id="stage31-artifact" class="data-pre stage31-artifact"></pre>
+            <div class="action-line"><button id="stage31-approve" class="button button-primary" type="button">approve and continue ↵</button></div>
+          </div>
+          <div class="generation-footer">
+            <button class="button button-outline" type="button" id="stage31-download" disabled>↓ screened.jsonl</button>
+            <button class="button button-text" type="button" id="stage31-audit-download" disabled>↓ audit.json</button>
+          </div>
+        </div>
         <div role="alert" id="input-error" class="form-error" hidden></div>
         <div class="results-card" id="plan-area" hidden>
           <div class="card-bar"><span class="panel-label">$ plan</span><span class="state-pill">DRY RUN</span></div>
