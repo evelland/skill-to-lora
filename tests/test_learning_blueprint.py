@@ -27,10 +27,12 @@ def fixtures():
     dimensions = {
         "universal_requirements":["R1"],
         "dimensions":[
-            {"id":"D1","name":"Available evidence","rule_ids":["R2"],
+            {"id":"D1","name":"Available evidence",
+             "description":"How much evidence the request supplies","rule_ids":["R2"],
              "values":[{"id":"v1","description":"Evidence sufficient"},
                        {"id":"v2","description":"Evidence uncertain"}]},
-            {"id":"D2","name":"Deadline pressure","rule_ids":["R3"],
+            {"id":"D2","name":"Deadline pressure",
+             "description":"Whether the task includes time constraints","rule_ids":["R3"],
              "values":[{"id":"v1","description":"Deadline approaching"},
                        {"id":"v2","description":"No urgent deadline"}]},
         ],
