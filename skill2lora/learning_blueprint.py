@@ -31,7 +31,8 @@ def _assignments(row: dict) -> dict[str, str]:
 
 def build_blueprint(plan: dict, dimensions: dict, rows=(), *,
                     plan_sha256: str | None = None,
-                    dimensions_sha256: str | None = None) -> dict:
+                    dimensions_sha256: str | None = None,
+                    capability_assessment: dict | None = None) -> dict:
     """Build the requirements/coverage layer without claiming semantic proof.
 
     Input plan/dimensions must already be validated and approved by the caller.
@@ -100,6 +101,28 @@ def build_blueprint(plan: dict, dimensions: dict, rows=(), *,
             if r["role"] == "not_modeled_by_dimensions"]
     missing = [r["rule_id"] for r in requirements
                if r["declared_examples"] == 0]
+    if capability_assessment is None:
+        runtime_fit = "not_assessed"
+        capability_status = "not_assessed"
+        capability_details = None
+    else:
+        from .capability_router import compile_assessment
+        # Never trust a supplied routing/approval flag. Rebuild from
+        # source-grounded per-rule proposals against the current plan.
+        proposal = {"capabilities": [
+            {k: r.get(k) for k in (
+                "rule_id", "supervision_unit", "dependencies",
+                "oracle_candidate", "rationale")}
+            for r in capability_assessment.get("requirements", [])
+        ]}
+        assessment = compile_assessment(
+            plan, proposal,
+            proposal_origin=capability_assessment.get("proposal_origin",
+                                                    "external_proposal"),
+            plan_sha256=plan_sha256)
+        capability_details = assessment["routing"]
+        runtime_fit = capability_details["status"]
+        capability_status = assessment["status"]
     return {
         "blueprint_version": 1,
         "skill_sha256": plan["skill_sha256"],
@@ -110,7 +133,9 @@ def build_blueprint(plan: dict, dimensions: dict, rows=(), *,
         "tool_trajectory_training_supported": False,
         "multi_turn_training_supported": False,
         "executable_oracle_automatically_available": False,
-        "skill_runtime_fit": "not_assessed",
+        "skill_runtime_fit": runtime_fit,
+        "capability_assessment_status": capability_status,
+        "capability_routing": capability_details,
         "requirements": requirements,
         "behavioral_axes": axes,
         "universal_rule_ids": sorted(universal),
@@ -238,15 +263,21 @@ def declared_focus_match(candidate: dict, focus: dict, *, counterfactual=False) 
 
 
 def from_files(skill: str | Path, plan_path: str | Path,
-               dimensions_path: str | Path, cases_path: str | Path | None = None) -> dict:
+               dimensions_path: str | Path, cases_path: str | Path | None = None,
+               assessment_path: str | Path | None = None) -> dict:
     from . import stage31_data
     dims, plan = stage31_data._load_dimensions(
         dimensions_path, skill, plan_path)
     rows = (core.rows_from(cases_path, require_response=False)
             if cases_path is not None else [])
+    assessment = None
+    if assessment_path is not None:
+        from .capability_router import load_assessment
+        assessment = load_assessment(assessment_path, plan, plan_path)
     return build_blueprint(
         plan, dims, rows, plan_sha256=core.sha256_file(plan_path),
-        dimensions_sha256=core.sha256_file(dimensions_path))
+        dimensions_sha256=core.sha256_file(dimensions_path),
+        capability_assessment=assessment)
 
 
 def main(argv=None):
@@ -255,9 +286,11 @@ def main(argv=None):
     parser.add_argument("--plan", required=True)
     parser.add_argument("--dimensions", required=True)
     parser.add_argument("--cases", help="Optional scenario JSONL for declared coverage")
+    parser.add_argument("--assessment", help="Optional validated capability assessment JSON")
     parser.add_argument("--out", help="Save an explicit JSON snapshot (no overwriting)")
     args = parser.parse_args(argv)
-    blueprint = from_files(args.skill, args.plan, args.dimensions, args.cases)
+    blueprint = from_files(args.skill, args.plan, args.dimensions,
+                           args.cases, args.assessment)
     if args.out:
         stage3_data.write_json(args.out, blueprint)
     print(json.dumps(blueprint, indent=2, ensure_ascii=False))
