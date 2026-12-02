@@ -66,6 +66,27 @@ class ReportTests(unittest.TestCase):
         self.assertIn("malformed_counterfactual_group",
                       report["priority_queue"][0]["signals"])
 
+    def test_curriculum_mismatch_and_typed_findings_are_diagnostics_only(self):
+        item = row(1, passed=False)
+        item["coverage_focus"] = {
+            "dimension_values": [{"dimension_id":"D1","value_id":"v1"}]}
+        item["coverage_declared_match"] = False
+        item["verifier"]["diagnostic_findings"] = [
+            {"kind":"incorrect_conclusion","severity":"material",
+             "rule_ids":["R3"],"evidence":"Wrong conclusion",
+             "recommendation":"Ground decision in source"}]
+        report = summarize([item])
+        self.assertEqual(report["coverage_requests"]["recorded"],1)
+        self.assertEqual(report["coverage_requests"]["declared_metadata_matched"],0)
+        self.assertEqual(report["diagnostic_finding_kinds"],
+                         {"incorrect_conclusion":1})
+        self.assertEqual(report["diagnostic_finding_severities"],
+                         {"material":1})
+        self.assertIn("R3",report["frequent_cited_rule_ids"])
+        self.assertIn("requested_coverage_not_reflected_in_metadata",
+                      report["priority_queue"][0]["signals"])
+        self.assertEqual(report["training_eligibility"],"not_determined")
+
     def test_output_is_metadata_only_without_private_prompt(self):
         items = [row(1, passed=False)]
         items[0]["prompt"] = "SECRET_PRIVATE_PROMPT_54321"
