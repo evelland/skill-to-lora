@@ -172,11 +172,72 @@ selected targets in metadata. Existing run artifacts continue to load; old
 rows without `coverage_focus` are supported. Any claim of generalization
 needs evidence from new skills and unseen task families.
 
+## Capability preflight (implemented as an experimental, offline contract)
+
+The capability layer is separate from behavioral-dimension coverage. A skill
+can require a single textual answer, a multi-turn interaction, a tool-call
+trajectory, a state transition, or a mixture of these. It may also depend on
+external references, a tool runtime, persistent state, side effects, or human
+permission. These are **not** interchangeable training targets.
+
+The current \`skill2lora.capability_router\` supports five typed supervision
+units (\`single_turn_text\`, \`multi_turn_dialogue\`, \`tool_trajectory\`,
+\`state_transition\`, \`unknown\`) and separate environment dependencies.
+Each proposed capability is keyed by an approved \`R#\` rule. The compiler
+copies that rule's exact source quote from the approved plan; the provider never
+gets to invent a quote or modify the skill's asserted requirements.
+
+A model-derived classification is **only a proposal**. The compiler can emit an
+all-\`unknown\` profile for any skill with zero API calls, or validate a
+schema-compatible proposal with exactly one entry per approved rule. A later,
+separately authorized model stage may invoke \`propose()\`; it makes exactly one
+model call, refuses to overwrite previous results before billing, does not
+execute tools, and cannot transition a job to approved training data.
+
+Conservative routing returns one of:
+
+| Status | Meaning |
+| --- | --- |
+| \`needs_capability_assessment\` | At least one rule remains unclassified |
+| \`unsupported_training_unit\` | A rule requires multi-turn, tool, or state-transition supervision unsupported by Stage 3.1 |
+| \`requires_environment_or_authorization\` | A text response still depends on external evidence, tools, state, side effects, or permission |
+| \`candidate_text_only\` | The proposed rule types appear compatible with current text examples, but correctness and training value remain unproven |
+
+Unsupported supervision takes precedence over other blockers, while all unknown
+and environment-dependent rules remain visible. Every route sets
+\`training_eligible=false\`, \`human_approved=false\` and
+\`oracle_attestation=not_performed\`. A model cannot self-certify a trusted
+reference, executable verifier, suitable runtime, or release approval.
+
+No automated runtime-verification discovery is implemented yet. The normal
+localhost Stage 3.1 worker has not been changed to run an extra billable stage.
+This is a read-only preflight and an explicit model-proposal API, **not yet**
+fully automatic skill classification in the web workflow.
+
+With an existing approved plan:
+
+\`\`\`bash
+ROOT="$HOME/.skill2lora/stage31-jobs/<job-id>"
+python -m skill2lora.capability_router \
+  --skill "$ROOT/SKILL.md" --plan "$ROOT/plan.json" \
+  --out "$ROOT/capabilities-unassessed.json"
+
+python -m skill2lora.learning_blueprint \
+  --skill "$ROOT/SKILL.md" --plan "$ROOT/plan.json" \
+  --dimensions "$ROOT/dimensions.json" \
+  --assessment "$ROOT/capabilities-unassessed.json"
+\`\`\`
+
+These commands are offline. The second command revalidates the source and plan
+hashes and recomputes routing from per-rule classifications. Even if an imported
+JSON claims \`training_eligible=true\`, that claim is ignored.
+
 ## High-priority next research milestones
 
-1. **Typed, source-evidenced capability/feasibility classification.** Make
-   behavior modes and oracle availability first-class, editable contracts
-   rather than one generic text-only path. Do not run untrusted tools.
+1. **Integrate candidate capability extraction and runtime attestation.**
+   Route source-grounded proposals through the existing explicit billing and
+   approval checkpoints, distinguish supervised text from verified tool traces,
+   and add trusted runtime/oracle evidence. Do not run untrusted tools.
 2. **Frozen-task replay.** Reuse approved scenario prompts to compare revised
    teachers/judges *without regenerating tasks*. Record versioned prompts,
    configuration, model identifiers and explicit separate billing consent.
