@@ -33,8 +33,8 @@ From the repository root, on the provider-support development branch:
 
 ```bash
 git fetch origin
-git switch feature/stage31-multi-provider-byok
-git pull --ff-only origin feature/stage31-multi-provider-byok
+git switch feature/stage31-local-compiler
+git pull --ff-only origin feature/stage31-local-compiler
 python -m unittest discover -s tests -v
 python -m skill2lora.platform.cli serve
 ```
@@ -163,6 +163,16 @@ truncated JSON. The adapter preserves usage and saves the raw rejected text
 as `scenarios.invalid-<sha>.txt` in that job's private temporary directory.
 The error now reports whether parsing failed near the end and the provider's
 reported output token consumption against the configured cap.
+
+### Scenario annotation warnings
+
+A generated task with valid prompt, dimension IDs and rule references but an
+empty `state_facts` array is retained as an **unverified candidate** with
+`annotation_warnings: ["missing_supporting_state_facts"]`. This aligns the
+runtime validator with the structured-output schema, which permits an empty
+array. It does not fabricate evidence or approve the example. The downstream
+quality screen carries the same warning into the audit and human-review queue.
+Missing or malformed `state_facts` fields still fail structural validation.
 
 **Before restarting** after a failure, examine that file locally. If the
 response ends mid-JSON and output tokens nearly equal 5,000, the output cap
