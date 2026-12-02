@@ -4,7 +4,7 @@
 
 Skill-to-LoRA is a senior-design research platform for compiling a human-readable description of an agent's desired behavior into tested examples and, when justified by evidence, a smaller specialist model. The intended experience is: **describe → demonstrate → verify → specialize → evaluate → deliver**.
 
-> **Project status:** The original, working synthetic inbox-triage LoRA demo is preserved. A local website/API/CLI preview and **bounded local teacher-generation job bridge** are available. Stage 2–3.1 teacher-generation and 3B fine-tuning research was developed in a separate local working copy and **is not in this GitHub repository yet**. Weight-space programming, hosted jobs, and end-user delivery are proposed workstreams, not implemented features.
+> **Project status:** The original, working synthetic inbox-triage LoRA demo is preserved. A local website/API/CLI preview and **bounded local teacher-generation job bridge** are available. On the Stage 3.1 research-import branch (PR #5), the original Stage 2–3.1 code, tests, and fixtures are present; **these CLIs are not yet connected to the website**, nor merged into `main`. Weight-space programming, hosted jobs, and end-user delivery are proposed workstreams, not implemented features.
 
 ## Explore the platform locally
 
@@ -31,7 +31,7 @@ The **plan preview** only inspects input and proposes steps; a separate explicit
 | [`apps/cli/`](apps/cli/) | Terminal interface | Local inspect/preview + original demo |
 | [`skill2lora/platform/`](skill2lora/platform/) | Shared preview contracts and transport | Working, tested |
 | [`skill2lora/specification/`](skill2lora/specification/) | Skill/harness parsing, constraints, requirement approval | Planned; preview contract available |
-| [`skill2lora/compiler/`](skill2lora/compiler/) | Teacher generation, behavioral dimensions, evidence verification | Stage 3.1 local import pending |
+| [`skill2lora/compiler/`](skill2lora/compiler/) | Teacher generation, behavioral dimensions, evidence verification | Research sources imported on PR #5; web adapter pending |
 | [`skill2lora/finetuning/`](skill2lora/finetuning/) | Fine-tuning engines and training manifests | Original `core.py` working; new engine integration pending |
 | [`skill2lora/weightspace/`](skill2lora/weightspace/) | Model patching, difference vectors, weight-space methods | Hypothesis/research |
 | [`skill2lora/evaluation/`](skill2lora/evaluation/) | Task success, generalization, regression, cost | Original `core.py` evaluation working |
@@ -67,7 +67,7 @@ The full unattended runner remains `bash scripts/demo.sh` (macOS users may launc
 - **Independent workstreams & ownership:** [docs/WORKSTREAMS.md](docs/WORKSTREAMS.md), [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Current evidence vs hypotheses:** [docs/RESEARCH_STATUS.md](docs/RESEARCH_STATUS.md)
 - **Milestones & academic alignment:** [docs/ROADMAP.md](docs/ROADMAP.md)
-- **Importing Stage 3.1 without losing runs:** [docs/MIGRATION.md](docs/MIGRATION.md)
+- **Stage 3.1 research source and remaining integration:** [docs/STAGE31_HANDOFF.md](docs/STAGE31_HANDOFF.md), [docs/MIGRATION.md](docs/MIGRATION.md)
 
 ## Research criterion
 
