@@ -11,7 +11,7 @@ fi
 printf 'Canonical checkout: %s\nLocal stage source: %s\n' "$ROOT" "$SOURCE"
 for f in "$SOURCE"/skill2lora/stage*.py "$SOURCE"/skill2lora/stage*_*.py \
          "$SOURCE"/skill2lora/train22.py "$SOURCE"/skill2lora/data22.py \
-         "$SOURCE"/skill2lora/skillprep.py "$SOURCE"/skill2lora/runbook.py \
+         "$SOURCE"/skill2lora/generalization.py "$SOURCE"/skill2lora/skillprep.py "$SOURCE"/skill2lora/runbook.py \
          "$SOURCE"/tests/test_stage*.py "$SOURCE"/scripts/stage*.sh; do
   [[ -f "$f" ]] || continue
   rel="${f#"$SOURCE"/}"

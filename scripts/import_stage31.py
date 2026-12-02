@@ -14,7 +14,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_FILE_BYTES = 2_000_000
-ALLOWED_EXTRA_MODULES = {"skillprep.py", "runbook.py", "data22.py", "train22.py"}
+ALLOWED_EXTRA_MODULES = {"skillprep.py", "runbook.py", "data22.py", "train22.py", "generalization.py"}
 
 
 def allowed_path(value: str) -> str | None:

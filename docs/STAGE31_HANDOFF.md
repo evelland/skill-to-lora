@@ -27,7 +27,7 @@ python -m unittest discover -s tests -v
 git status --short
 ```
 
-The importer is **dry-run by default**, refuses changes to existing differing files, and does not copy datasets, secrets or adapters. If importing both the original archive and a later hotfix, compare differences first. Only use `--replace` with `--apply` after checking the diff. In particular, do not overwrite `skill2lora/core.py`, `platform/api.py` or working experiments.
+The importer is **dry-run by default**, refuses changes to existing differing files, and does not copy datasets, secrets or adapters. It also includes `skill2lora/generalization.py`, required by `data22.py` and the Stage 2.2/2.3 tests. If source imports fail, confirm the original research checkout contains every referenced internal helper before running any models. If importing both the original archive and a later hotfix, compare differences first. Only use `--replace` with `--apply` after checking the diff. In particular, do not overwrite `skill2lora/core.py`, `platform/api.py` or working experiments.
 
 All Stage 3.1 execution flags, prompt templates, dimensions schema, verifier logic and budgets must be read from **the imported sources** before wiring an HTTP workflow. Do not guess their signatures.
 

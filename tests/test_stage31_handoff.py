@@ -59,6 +59,24 @@ class SourceImportTests(unittest.TestCase):
             self.assertEqual((destination / "skill2lora/stage31_data.py").read_text(),
                              "good = True\n")
 
+    def test_stage22_data_dependency_is_imported(self):
+        # data22 imports .generalization; omitting it breaks test_stage22 and test_stage23.
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as dest_dir:
+            source, dest = Path(source_dir), Path(dest_dir)
+            (source / "skill2lora").mkdir()
+            (source / "skill2lora/data22.py").write_text(
+                "from .generalization import state_from_mask, state_mask\n"
+            )
+            (source / "skill2lora/generalization.py").write_text(
+                "state_from_mask = lambda x: x\nstate_mask = lambda x: x\n"
+            )
+            listed = {r["path"] for r in tool.plan(source, dest)}
+            self.assertEqual(listed, {
+                "skill2lora/data22.py", "skill2lora/generalization.py"
+            })
+            tool.import_files(source, dest)
+            self.assertTrue((dest / "skill2lora/generalization.py").is_file())
+
     def test_ambiguous_duplicate_archive_entries_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             archive = Path(d) / "dupe.zip"
