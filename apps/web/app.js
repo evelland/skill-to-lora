@@ -605,7 +605,14 @@
     }
   });
 
-  const verdict = (row) => row.human_review && row.human_review.note && row.human_review.note.trim().length >= 16;
+  function meaningfulReviewNote(note) {
+    if (typeof note !== 'string' || note.trim().length < 16) return false;
+    const chars = [...note.toLocaleLowerCase()].filter(ch => /[\p{L}\p{N}]/u.test(ch));
+    if (new Set(chars).size < 6) return false;
+    const words = note.toLocaleLowerCase().match(/[\p{L}\p{N}_]+/gu) || [];
+    return !(words.length > 1 && new Set(words).size === 1);
+  }
+  const verdict = (row) => row.human_review && meaningfulReviewNote(row.human_review.note);
   function isFlagged(row) { return row.verifier?.passed !== true || row.quality_screen?.passed === false; }
   function isApproved(row) { return verdict(row) && row.human_review.approved === true; }
   function isRejected(row) { return verdict(row) && row.human_review.approved === false; }
@@ -651,7 +658,15 @@
     if (row.verifier?.passed === false) checks.push('Verifier: failed.');
     else if (row.verifier?.passed === true) checks.push('Verifier: passed.');
     else checks.push('Verifier: missing; approval disabled.');
+    if (row.verifier?.disposition) checks.push('Verifier disposition: ' + row.verifier.disposition + '.');
     if (Array.isArray(row.verifier?.violations) && row.verifier.violations.length) checks.push('Violations: ' + row.verifier.violations.join('; '));
+    if (Array.isArray(row.verifier?.diagnostic_findings)) {
+      for (const issue of row.verifier.diagnostic_findings) {
+        checks.push(String(issue.severity || 'ungraded') + ' ' +
+          String(issue.kind || 'issue') + ': ' + String(issue.evidence || '') +
+          ' Suggested: ' + String(issue.recommendation || ''));
+      }
+    }
     if (Array.isArray(row.quality_screen?.issues) && row.quality_screen.issues.length) checks.push('Quality issues: ' + row.quality_screen.issues.join('; '));
     if (Array.isArray(row.quality_screen?.warnings) && row.quality_screen.warnings.length) checks.push('Warnings: ' + row.quality_screen.warnings.join('; '));
     $('candidate-findings').textContent = checks.join(' ');
@@ -690,6 +705,10 @@
       if (obj.human_review && (typeof obj.human_review !== 'object' || Array.isArray(obj.human_review))) throw new Error(`Invalid human_review in example ${index+1}`);
       if (obj.human_review && 'note' in obj.human_review && typeof obj.human_review.note !== 'string') throw new Error(`Invalid review note in example ${index+1}`);
       if (obj.human_review?.approved === true &&
+          !meaningfulReviewNote(obj.human_review?.note)) {
+        throw new Error(`Example ${index+1} has a placeholder or missing review rationale; reset its approval before importing.`);
+      }
+      if (obj.human_review?.approved === true &&
           (obj.verifier?.passed !== true || obj.quality_screen?.passed === false)) {
         throw new Error(`Example ${index+1} is marked approved despite a missing/failed verifier or failed quality screen.`);
       }
@@ -709,7 +728,7 @@
     if (!row) return;
     if (approved && isFlagged(row)) { setError('review-error','This record lacks a passing verifier or failed the quality screen.'); return; }
     const note = $('review-note').value.trim();
-    if (note.length < 16) { setError('review-error','Write a meaningful review note (at least 16 characters) first.'); $('review-note').focus(); return; }
+    if (!meaningfulReviewNote(note)) { setError('review-error','Write a specific rationale (at least 16 characters); repeated characters or placeholder text are not accepted.'); $('review-note').focus(); return; }
     setError('review-error','');
     row.human_review = {approved, note};
     if (current.selected < current.records.length - 1) current.selected++;
