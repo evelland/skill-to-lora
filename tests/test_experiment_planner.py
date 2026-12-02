@@ -78,9 +78,9 @@ class ExperimentPlannerTests(unittest.TestCase):
         self.assertTrue(result["screen_hints_matched_source"])
         self.assertGreaterEqual(len(result["selected_bucket_counts"]), 3)
         self.assertIn("selected_ids", result)
-        for item in result["limitations"]:
-            self.assertFalse("ground truth" in item.lower() and
-                             "model verification failures are" not in item.lower())
+        self.assertIn(
+            "Model verification failures are triage signals, not correct/incorrect labels",
+            result["limitations"])
 
     def test_mismatched_screening_hints_are_ignored(self):
         data = scenarios()
