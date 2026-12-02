@@ -116,6 +116,45 @@ class Stage31Tests(unittest.TestCase):
             self.assertEqual(len(list(Path(tmp).glob('dimensions.rejected-*.json'))),1)
 
 
+    def test_explicit_draft_repair_fixes_unanchored_source_quote(self):
+        class BadAnchor(Stub):
+            def ask(self, **kwargs):
+                candidate = super().ask(**kwargs)
+                candidate['dimensions'][0]['source_quote'] = (
+                    'This sentence was paraphrased and does not occur in the source.'
+                )
+                return candidate
+
+        class CorrectAnchor(Stub):
+            def __init__(self):
+                super().__init__()
+                self.seen_instructions = ''
+            def ask(self, **kwargs):
+                self.seen_instructions = kwargs['instructions']
+                return super().ask(**kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = plan_at(tmp)
+            path = Path(tmp) / 'dimensions.json'
+            bad = BadAnchor()
+            with self.assertRaisesRegex(ValueError, 'lacks literal source anchoring'):
+                d.dimensions(SKILL, plan, path, bad)
+            self.assertEqual(bad.n, 1)  # No automatic paid quote-repair call
+            drafts = list(Path(tmp).glob('dimensions.rejected-*.json'))
+            self.assertEqual(len(drafts), 1)
+            self.assertFalse(path.exists())
+            corrected = CorrectAnchor()
+            result = d.dimensions(SKILL, plan, path, corrected, repair_draft=drafts[0])
+            self.assertEqual(corrected.n, 1)
+            self.assertIn('exact, contiguous', corrected.seen_instructions)
+            self.assertIn('source_quote', corrected.seen_instructions)
+            self.assertEqual(result['dimensions'], 3)
+            self.assertTrue(path.exists())
+            data = json.loads(path.read_text())
+            skill_text = old.read_skill(SKILL)
+            self.assertTrue(all(
+                item['source_quote'] in skill_text for item in data['dimensions']))
+
     def test_unknown_universal_refs_retry_once_and_preserve_draft(self):
         class Recover(Stub):
             def ask(self, **kwargs):

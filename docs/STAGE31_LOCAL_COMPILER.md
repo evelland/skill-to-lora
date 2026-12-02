@@ -175,13 +175,18 @@ checks original skill hash and verbatim quotes, then presents the reused
 plan for a fresh human approval **without any paid plan-generation call**.
 Approval starts new dimensions generation.
 
-**For a future malformed dimensions response on this updated server:**
+**For a future malformed or ungrounded dimensions response on this updated server:**
 do not restart the server. The failed job and approved plan remain in
 memory. Re-enter the provider key if not already configured in the
-server environment, select any more suitable analysis model/effort,
-and click **retry failed plan/dimensions**. This is a *new*, explicitly
-billable request, and the previous token ledger is preserved. One
-approved plan must not trigger repeated analysis automatically.
+server environment, select an appropriate analysis model/effort,
+leave **Repair rejected dimensions draft** checked, and click
+**retry failed plan/dimensions**. The worker uses the most recent
+server-generated `dimensions.rejected-*.json` from the same job as
+untrusted correction context; it sends **one newly authorized paid request**,
+validates every returned quote against the exact `SKILL.md`, and stops
+again if any source quotation is still fabricated. The plan approval
+and prior reported-token ledger remain intact. Untick the checkbox to
+discard the draft context and regenerate dimensions from scratch.
 
 A strong alternative if DeepSeek repeatedly fails format compliance
 is to switch only the analysis model/provider to an available OpenAI
@@ -189,3 +194,43 @@ model before explicitly retrying dimensions. The rest of the pipeline
 can still use cheap DeepSeek models. The root cause of any particular
 invalid response requires inspecting its raw text locally; absent that
 inspection, we cannot assume it was a blank JSON-mode response.
+
+## Repair a fabricated source_quote after restarting localhost
+
+If `Dimension D1 lacks literal source anchoring`, the model's
+`dimensions[].source_quote` did not match any exact contiguous substring
+of the supplied skill. **Do not** weaken the exact-source check or copy
+a plausible paraphrase into the dataset.
+
+When still on the old running server, back up `SKILL.md`, `plan.json`
+and the `dimensions.rejected-<hash>.json` path printed in its error.
+Both plan and rejected draft contain skill-derived material; keep backups
+private. After pulling the updated branch and restarting the server:
+
+1. Load the *exact original* `SKILL.md` in the workbench.
+2. Click **reuse approved plan.json** and select the saved `plan.json`.
+3. Click **reuse rejected dimensions draft** and select the saved
+   `dimensions.rejected-<hash>.json`.
+4. Select analysis provider/model and enter your key, then click
+   **analyze skill**. Both imports are checked for the exact skill SHA-256,
+   source quote validity of the plan, and byte-compatible plan provenance.
+   No new plan-analysis call is made.
+5. After reviewing/reapproving the imported plan, the worker makes
+   **one paid correction request** focused on exact source excerpts
+   rather than regenerating all dimensions from nothing. Every output
+   remains subject to `validate_dimensions` and the existing
+   human dimension-review gate.
+
+The rejected draft is never promoted into a validated dimensions file.
+The prior session's token ledger is not transferable to a restarted
+job, so add past spending to your own budget and check the provider
+billing dashboard. On a still-running upgraded server, use the explicit
+retry button instead to preserve the live job ledger. Re-enter keys
+after failure because the server discards them on errors.
+
+For a quick private diagnosis, compare `candidate.dimensions[].source_quote`
+inside the rejected draft with exact text in `SKILL.md`. The validator
+requires a byte-for-byte Python substring match; punctuation,
+whitespace, Unicode differences and paraphrasing can all cause a
+rejection. A local rejected draft is *debugging evidence*, not a
+training label.

@@ -140,14 +140,39 @@ class Stage31Jobs:
                     if (not isinstance(imported_plan, dict) or
                             len(json.dumps(imported_plan)) > 160000):
                         raise ValueError("Malformed or oversized existing_plan")
+                    # Reproduce stage3_data.write_json bytes, so the archived
+                    # rejected draft's plan SHA-256 stays valid after import.
                     (root / "plan.json").write_text(
-                        json.dumps(imported_plan, ensure_ascii=False), encoding="utf8")
+                        json.dumps(imported_plan, ensure_ascii=False,
+                                   sort_keys=True, indent=2) + "\n", encoding="utf8")
                     from skill2lora.stage3_data import load_plan
                     load_plan(root / "plan.json", root / "SKILL.md")
                 except (ValueError, TypeError, KeyError, OSError):
                     temp.cleanup()
                     raise Stage31Error(
                         "Imported plan failed skill/quote validation; use the exact original SKILL.md")
+            imported_draft = payload.get("existing_dimensions_draft")
+            if imported_draft is not None:
+                if imported_plan is None:
+                    temp.cleanup()
+                    raise Stage31Error("Import the matching plan before a rejected dimensions draft")
+                expected_skill = sha256((root / "SKILL.md").read_bytes()).hexdigest()
+                expected_plan = sha256((root / "plan.json").read_bytes()).hexdigest()
+                if (not isinstance(imported_draft, dict)
+                        or len(json.dumps(imported_draft)) > 240000
+                        or imported_draft.get("status") != "rejected_unverified"
+                        or not isinstance(imported_draft.get("candidate"), dict)
+                        or imported_draft.get("skill_sha256") != expected_skill
+                        or imported_draft.get("plan_sha256") != expected_plan):
+                    temp.cleanup()
+                    raise Stage31Error(
+                        "Rejected dimensions draft does not match this exact skill/plan")
+                draft_path = root / "dimensions.rejected-imported.json"
+                draft_path.write_text(
+                    json.dumps(imported_draft, ensure_ascii=False), encoding="utf8")
+                request["repair_dimensions_draft"] = draft_path.name
+                (root / "config.json").write_text(
+                    json.dumps(request), encoding="utf8")
             job_id = uuid.uuid4().hex
             self._credentials[job_id] = secrets
             self._jobs[job_id] = {
@@ -378,6 +403,20 @@ class Stage31Jobs:
             new_config = validate_request(payload)
             secrets = self._select_keys(body, new_config)
             new_config.pop("source")
+            use_draft = body.get("repair_rejected_draft", True)
+            if not isinstance(use_draft, bool):
+                raise Stage31Error("repair_rejected_draft must be a boolean")
+            if phase == "dimensions" and use_draft:
+                # Always use the most recently rejected local candidate;
+                # no arbitrary filenames or client-provided paths.
+                rejected = sorted(
+                    job["root"].glob("dimensions.rejected-*.json"),
+                    key=lambda f: (f.stat().st_mtime_ns, f.name),
+                )
+                if rejected:
+                    new_config["repair_dimensions_draft"] = rejected[-1].name
+            else:
+                new_config.pop("repair_dimensions_draft", None)
             # Preserve previous call/token accounting and all approved artifacts.
             (job["root"] / "config.json").write_text(
                 json.dumps(new_config), encoding="utf8")

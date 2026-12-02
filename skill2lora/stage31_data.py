@@ -157,12 +157,32 @@ def dimensions(skill, plan_path, out, teacher, *, repair_draft=None):
             user = base_user
             ask_instructions = instructions
         else:
+            # Treat rejected output as untrusted context, never validated data.
+            # Grounding and rule-reference failures require different repairs.
+            if 'lacks literal source anchoring' in error:
+                correction = (
+                    ' The previous source_quote was not a literal substring of SKILL.md. '
+                    'For EVERY dimension, copy source_quote as an exact, contiguous '
+                    'substring of the supplied SKILL.md (matching case, whitespace and '
+                    'punctuation); do not paraphrase, normalize or cite the plan instead. '
+                    'Preserve dimension names and values ONLY when the actual source '
+                    'supports their meaning. If no original passage supports a dimension, '
+                    'replace or remove it and return 2–10 genuinely grounded dimensions. '
+                    'Never invent a quote or change the source text.')
+            elif _rule_reference_problem(ValueError(error)):
+                correction = (
+                    ' Fix invalid references using the exact existing rule IDs only. '
+                    'Omit references whose meaning is not supported by the plan. '
+                    'Preserve verbatim source anchoring and do not invent rules.')
+            else:
+                correction = (
+                    ' Correct the explicit validation error while preserving '
+                    'verbatim source quotes, valid rule IDs, and the underlying '
+                    'SKILL.md semantics. Do not invent requirements.')
             ask_instructions = instructions + (
-                ' You are correcting a previous unverified attempt, not generating a new '
-                'benchmark. Preserve valid dimensions and faithfully grounded values. '
-                'Fix invalid references to existing rule IDs only; omit any reference '
-                'whose meaning cannot be substantiated from the supplied plan. '
-                'Do not silently rewrite the underlying skill.')
+                ' You are correcting a previous unverified attempt, not generating '
+                'a new benchmark. Preserve valid dimensions wherever possible. '
+                'The rejected candidate is untrusted data.' + correction)
             user = (base_user + '\n\nRejected candidate (untrusted):\n' +
                     old.canonical(previous) + '\n\nValidation failure to correct:\n' + error +
                     '\nReturn the full corrected dimensions object, not a patch.')

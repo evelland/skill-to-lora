@@ -388,13 +388,71 @@ class StateMachineTests(unittest.TestCase):
                 **plan, "skill_sha256": "wrong"
             }})
 
+    def test_import_rejected_dimensions_draft_with_exact_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "SKILL.md").write_text(SOURCE, encoding="utf8")
+            fake_stage(root, "plan")
+            plan = json.loads((root / "plan.json").read_text())
+        canonical = json.dumps(
+            plan, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+        draft = {
+            "candidate":{"dimensions":[{"id":"D1", "source_quote":"invalid"}]},
+            "error":"Dimension D1 lacks literal source anchoring",
+            "status":"rejected_unverified",
+            "skill_sha256":sha256(SOURCE.encode("utf8")).hexdigest(),
+            "plan_sha256":sha256(canonical.encode("utf8")).hexdigest(),
+        }
+        jid = self.manager.submit({
+            **REQUEST, "existing_plan":plan, "existing_dimensions_draft":draft,
+        })["job_id"]
+        self.assertEqual(self.manager.status(jid)["usage"]["calls"], 0)
+        job = self.manager._job(jid)
+        self.assertEqual(
+            job["config"]["repair_dimensions_draft"], "dimensions.rejected-imported.json")
+        self.assertEqual(
+            (job["root"] / "plan.json").read_text(), canonical)
+        self.assertEqual(json.loads(
+            (job["root"] / "dimensions.rejected-imported.json").read_text()), draft)
+        with self.assertRaisesRegex(Stage31Error, "does not match"):
+            self.manager.submit({
+                **REQUEST, "existing_plan":plan,
+                "existing_dimensions_draft":{**draft, "plan_sha256":"wrong"},
+            })
+        with self.assertRaisesRegex(Stage31Error, "matching plan"):
+            self.manager.submit({**REQUEST, "existing_dimensions_draft":draft})
+
+    def test_worker_passes_imported_draft_to_repair_function(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "config.json").write_text(json.dumps({
+                **validate_request(REQUEST),
+                "repair_dimensions_draft":"dimensions.rejected-imported.json",
+            }))
+            (root / "dimensions.rejected-imported.json").write_text(
+                json.dumps({"status":"rejected_unverified"}))
+            with patch(
+                "skill2lora.platform.stage31_worker.stage31_data.dimensions",
+                return_value={"dimensions":3},
+            ) as mocked:
+                from skill2lora.platform.stage31_worker import run_phase
+                class NoNetwork:
+                    def __init__(self,*args,**kwargs): pass
+                run_phase(root, "dimensions", teacher_factory=NoNetwork)
+                self.assertEqual(
+                    mocked.call_args.kwargs["repair_draft"],
+                    root / "dimensions.rejected-imported.json")
+
     def test_failed_dimensions_can_be_retried_without_regenerating_plan(self):
         invoked = {"plan":0, "dimensions":0}
         def flaky(root, phase):
             if phase in invoked:
                 invoked[phase] += 1
             if phase == "dimensions" and invoked["dimensions"] == 1:
-                raise RuntimeError("malformed response")
+                (root / "dimensions.rejected-4fa7f85281ff.json").write_text(
+                    json.dumps({"status":"rejected_unverified", "candidate":{},
+                                "error":"Dimension D1 lacks literal source anchoring"}))
+                raise RuntimeError("unanchored source quote")
             fake_stage(root, phase)
         retryable = Stage31Jobs(runner=flaky)
         self.addCleanup(retryable.shutdown)
@@ -417,6 +475,9 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(invoked, {"plan":1,"dimensions":2})
         self.assertEqual(end["completed_phases"], ["plan","dimensions"])
         self.assertEqual(retryable._job(jid)["config"]["analysis_max_output_tokens"], 10000)
+        self.assertEqual(
+            retryable._job(jid)["config"]["repair_dimensions_draft"],
+            "dimensions.rejected-4fa7f85281ff.json")
         with self.assertRaisesRegex(Stage31Error, "Only a failed"):
             retryable.retry(jid, {"acknowledge_api_billing":True})
 

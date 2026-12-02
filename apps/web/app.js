@@ -8,7 +8,7 @@
   const sections = ['define', 'review', 'pipeline'];
   const current = { kind: 'skill', plan: null, records: [], selected: 0, prompts: [], generated: [], workerReady: false, running: false,
     stage31: {id: null, polling: false, artifact: null, screened: [], audit: null,
-      existingPlan: null} };
+      existingPlan: null, existingDraft: null} };
   const MAX_CHARS = 80000;
   const MAX_JSONL_BYTES = 5_000_000;
   const MAX_EXAMPLES = 250;
@@ -308,11 +308,38 @@
         throw new Error('Expected a previous source-grounded plan.json object.');
       }
       current.stage31.existingPlan = doc;
+      current.stage31.existingDraft = null;
+      $('stage31-draft-state').textContent = 'optional · requires matching plan';
       $('stage31-plan-state').textContent = 'recovered plan loaded · source validation on submit';
       setError('input-error', '');
     } catch (error) {
       current.stage31.existingPlan = null;
       $('stage31-plan-state').textContent = 'plan rejected';
+      setError('input-error', error.message);
+    }
+  });
+  $('stage31-import-draft').addEventListener('click', () =>
+    $('stage31-draft-file').click());
+  $('stage31-draft-file').addEventListener('change', async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    try {
+      if (!current.stage31.existingPlan) {
+        throw new Error('Import the original plan.json before the rejected draft.');
+      }
+      if (file.size > 240000) throw new Error('Rejected draft must be under 240KB.');
+      const doc = JSON.parse(await file.text());
+      if (!doc || doc.status !== 'rejected_unverified' ||
+          !doc.candidate || !Array.isArray(doc.candidate.dimensions)) {
+        throw new Error('Expected dimensions.rejected-*.json containing the rejected candidate.');
+      }
+      current.stage31.existingDraft = doc;
+      $('stage31-draft-state').textContent =
+        'rejected draft loaded · SHA provenance checked on submit';
+      setError('input-error', '');
+    } catch (error) {
+      current.stage31.existingDraft = null;
+      $('stage31-draft-state').textContent = 'draft rejected';
       setError('input-error', error.message);
     }
   });
@@ -442,7 +469,9 @@
         max_total_tokens: Number($('stage31-tokens').value),
         analysis_max_output_tokens: Number($('stage31-analysis-output').value),
         acknowledge_api_billing: $('stage31-consent').checked,
-        ...(current.stage31.existingPlan ? {existing_plan: current.stage31.existingPlan} : {})
+        ...(current.stage31.existingPlan ? {existing_plan: current.stage31.existingPlan} : {}),
+        ...(current.stage31.existingDraft ?
+          {existing_dimensions_draft: current.stage31.existingDraft} : {})
       };
       // The user must explicitly click; no automatic requests or auto-approval.
       const job = await readJson(await fetch('/v1/stage31-jobs', {
@@ -492,6 +521,7 @@
       analysis_model: $('stage31-analysis').value.trim(),
       reasoning_effort: $('stage31-effort').value,
       analysis_max_output_tokens: Number($('stage31-analysis-output').value),
+      repair_rejected_draft: $('stage31-repair-draft').checked,
       api_keys: {
         ...($('stage31-openai-key').value.trim() ?
           {openai: $('stage31-openai-key').value.trim()} : {}),

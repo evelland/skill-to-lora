@@ -70,6 +70,9 @@
             <button class="button button-outline" id="stage31-import-plan" type="button">↑ reuse approved plan.json</button>
             <input id="stage31-plan-file" type="file" accept=".json,application/json" hidden>
             <span class="tiny-meta" id="stage31-plan-state">new plan will be generated</span>
+            <button class="button button-outline" id="stage31-import-draft" type="button">↑ reuse rejected dimensions draft</button>
+            <input id="stage31-draft-file" type="file" accept=".json,application/json" hidden>
+            <span class="tiny-meta" id="stage31-draft-state">optional · requires matching plan</span>
           </div>
           <div class="generation-controls">
             <label class="field-label" for="stage31-analysis-provider">analysis + dimensions</label>
@@ -115,6 +118,7 @@
             <input type="text" spellcheck="false" id="stage31-jobid" placeholder="job ID to reconnect" aria-label="Existing Stage 3.1 job ID">
             <button type="button" id="stage31-reconnect" class="button button-outline">reconnect</button>
             <button type="button" id="stage31-retry" class="button button-outline" disabled>retry failed plan/dimensions ↵</button>
+            <label class="stage31-consent"><input id="stage31-repair-draft" type="checkbox" checked> Repair rejected dimensions draft on retry (one billable model call)</label>
             <button type="button" id="stage31-cancel" class="button button-outline" disabled>stop job</button>
           </div>
           <div class="generation-footer">
