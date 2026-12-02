@@ -2,9 +2,9 @@
 
 ## Important current boundary
 
-The **published** `evelland/skill-to-lora` repository currently contains the original demo. The more advanced Stage 2, 2.1, 2.2, 2.3, 3 and 3.1 work is in a separate local `~/Downloads/skill-to-lora` project and in experimental archives. Publishing the repo did **not** automatically publish those local source files. Do not infer their presence or run a fake compilation job.
+The original Stage 2, 2.1, 2.2, 2.3, 3 and 3.1 research sources and their fixtures are now present on `feature/stage31-source-handoff` (draft PR #5); they are not on `main` until merged. Their prior local run artifacts still live outside GitHub, and importing code is not equivalent to rerunning the live experiments or connecting the UI backend.
 
-## Safe sequence
+## Safe sequence (completed for the research source on PR #5)
 
 1. Preserve a backup of the working Mac project and any `runs/`/adapter directories. Never commit those artifacts or API credentials.
 2. Check out this architecture PR in a **separate directory**, not over the original working project.
@@ -12,6 +12,8 @@ The **published** `evelland/skill-to-lora` repository currently contains the ori
 4. Open a separate feature branch for the source integration. Copy only the relevant Stage 2–3.1 source modules, tests, skill fixtures and experiment notes; do not overwrite existing `core.py` blindly. Preserve original versions and provenance. Run their offline tests before modifying APIs.
 5. Keep the experimental CLI module names operational while gradually wrapping the reliable pieces in `skill2lora/compiler/` and `skill2lora/finetuning/`.
 6. Introduce a frozen test set and actual agent outcome evaluator before claiming an end-to-end product result.
+
+The source-import steps above are documented for reproducibility, not a request to repeat them on a checkout that already contains the imported files. For the next integration phase, see [STAGE31_HANDOFF.md](STAGE31_HANDOFF.md).
 
 ## Avoiding repository bloat
 

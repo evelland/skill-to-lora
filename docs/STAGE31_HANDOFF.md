@@ -1,56 +1,65 @@
-# Stage 3.1 source handoff and intake (draft)
+# Stage 3.1 source handoff and integration boundary
 
-This is the **first, non-destructive integration step** after PR #3. The actual Stage 3/3.1 generator and independent verifier are in the earlier local research checkout/archives; they are **not** in the canonical GitHub repository yet.
+**Status (PR #5):** The original Stage 2, 2.1, 2.2, 2.3, 3 and 3.1 Python research modules, shell scripts, offline tests, and original `release-runbook` and `patch-review` fixtures have now been imported on `feature/stage31-source-handoff`. They are **not in main until this PR is merged**. Existing `skill2lora/core.py`, platform API, web app, and original demo have not been replaced.
 
-Do not substitute `core.distill` for Stage 3.1 or invent `verifier.passed`. The existing web data tab can already import the real `checked.jsonl` / `screened.jsonl` files.
+The existing localhost website still invokes `core.distill` with manually uploaded prompts. **It does not invoke the Stage 3.1 pipeline.** The static Vercel deployment does not run models. The original Stage 3.1 research CLI is separate.
 
-## Import the actual implementation, not a rewrite
-
-The source most recently used for research was `~/Downloads/skill-to-lora` and an archived `skill-to-lora-stage31-reference-fix.zip`. The latter addressed Stage 3.1 dimensions' `universal_requirements` references to plan rule IDs.
-
-From your canonical `skill-to-lora-platform` checkout on this feature branch:
+## Check the imported code without billable calls
 
 ```bash
-# Inspect without changing files:
-python scripts/import_stage31.py ~/Downloads/skill-to-lora
-
-# After reviewing source paths, copy only recognized research source and tests:
-python scripts/import_stage31.py ~/Downloads/skill-to-lora --apply
-
-# Or, if using the corrected archive:
-python scripts/import_stage31.py ~/Downloads/skill-to-lora-stage31-reference-fix.zip
-python scripts/import_stage31.py ~/Downloads/skill-to-lora-stage31-reference-fix.zip --apply
-
-# Before continuing, check the actual imported CLI implementation:
-python -m skill2lora.stage31 --help
 python -m unittest discover -s tests -v
-git status --short
+python -m skill2lora.stage3 --help
+python -m skill2lora.stage31 --help
+python -m skill2lora.platform.stage31_intake --help
 ```
 
-The importer is **dry-run by default**, refuses changes to existing differing files, and does not copy datasets, secrets or adapters. It also includes `skill2lora/generalization.py`, required by `data22.py` and the Stage 2.2/2.3 tests, and the **original** `skills/release-runbook/SKILL.md` and `skills/release-runbook/SHORT.md` fixtures, required by the Stage 2.1/2.2/2.3 research tests. Do not substitute a newly written skill: its original content is hashed and used in the experiments. If source imports fail, confirm the original research checkout contains every referenced internal helper before running any models. If importing both the original archive and a later hotfix, compare differences first. Only use `--replace` with `--apply` after checking the diff. In particular, do not overwrite `skill2lora/core.py`, `platform/api.py` or working experiments.
+GitHub CI uses Python 3.11 without model dependencies. The tests mock model inference, judge calls, and local workers; they do **not** verify real cloud model access, MPS training, teacher quality, or a full live Stage 3.1 run. Actual training and local inference require the optional `teacher` dependencies; cloud Stage 3/3.1 generation requires an explicit `OPENAI_API_KEY`, model availability, and a budget.
 
-All Stage 3.1 execution flags, prompt templates, dimensions schema, verifier logic and budgets must be read from **the imported sources** before wiring an HTTP workflow. Do not guess their signatures.
+## Actual Stage 3/3.1 research workflow
 
-## Inspect the verified data contract
+Read `scripts/stage3.sh` and `scripts/stage31.sh` for the exact command sequences. They include user approval pauses and do not start training in Stage 3.1. In brief:
 
-The actual Stage 3 output format includes `plan.json` rules with IDs, and `checked.jsonl` rows with `id`, `prompt`, `response`, `plan_sha256`, `skill_sha256`, `rule_ids`, `origin_group`, `pair_tag`, `bucket` and `verifier.passed`. Stage 3.1 may add fields; extra provenance is preserved, not stripped.
+1. `stage3 analyze`: extract source-grounded rules into `plan.json`, then manually review.
+2. `stage31 dimensions`: derive dimensions and universal rule references, then manually review.
+3. `stage31 propose`: create coverage-aware scenarios and controlled counterfactual pairs.
+4. `stage3 demonstrate` and `stage3 verify`: generate candidate answers and model-judge checks.
+5. `stage31 verify-pairs` and `stage31 screen`: perform the pair-specific judgment and deterministic quality screen.
+6. `stage31 audit` and `stage3 review-template`: inspect coverage and prepare explicit human review.
+
+The `Stage 3.1` dimensions reference hotfix is included in the imported source. Model-judge agreement is **not** human approval or independent ground truth. A real live-model smoke run of this merged source has not been run in GitHub CI.
+
+## Optional read-only dataset intake check
+
+Once a genuine Stage 3.1 run exists, inspect its artifact provenance with:
 
 ```bash
-python -m skill2lora.platform.stage31_intake \\
-    --checked runs/stage31/checked.jsonl \\
+python -m skill2lora.platform.stage31_intake \
+    --checked runs/stage31/checked.jsonl \
     --plan runs/stage3/plan.json
 ```
 
-This **read-only** inspection validates unique IDs, sample structure, plan and skill hashes, rule references, verifier status and pair counts. It reports coverage by bucket, actual machine-check status, and incomplete pair warnings. It neither runs the verifier nor promotes machine checks into human approval. If your Stage 3.1 run writes its plan elsewhere, pass that actual file; don't reuse unrelated runs' plans.
+Use the actual paths for the matching run. This check rejects malformed IDs, missing responses, mismatched hashes and rule references, invalid verifier flags, and false human approvals; it warns on incomplete counterfactual pairs. It does not generate data, execute the verifier, or certify semantic correctness. Full Stage 3.1 quality and coverage accounting is in `stage31 audit`.
 
-## Next changes in this PR
+## Reimporting original research files (if necessary)
 
-After the true local files are imported and tests pass:
+`scripts/import_stage31.py` accepts a trusted local directory or ZIP and uses a narrow allowlist covering the original modules, research tests, scripts, `generalization.py`, and both runbook fixtures. **Its default mode is read-only** and it refuses to overwrite differing files unless `--replace` is explicitly provided.
 
-1. Verify `stage31.py`, `stage31_data.py`, `stage3.py` and their dependencies and exact CLI signatures.
-2. Extend the existing **isolated localhost worker** with a Stage 3.1 mode: plan → dimensions → approved dimensions → scenarios → teacher → verifier → quality screen.
-3. Return the real `checked.jsonl`, `pairs_checked.jsonl`, `audit.md` and review-ready rows, preserving parent group and counterfactual pair boundaries.
-4. Add job progress and pause gates; avoid training from unreviewed labels.
-5. Run an independent held-out evaluation. Cloud/Vercel production requires a separate authenticated job service.
+```bash
+python scripts/import_stage31.py ~/Downloads/skill-to-lora
+# Only after inspecting the dry-run output:
+python scripts/import_stage31.py ~/Downloads/skill-to-lora --apply
+```
 
-The PR stays **draft** until the original source and a real run are integrated.
+Do not overwrite `core.py` or platform code with an older archived copy. Never commit `runs/`, adapters or API credentials. The import and existing experiments are preserved on this PR.
+
+## Remaining integration work (Issue #4)
+
+The following are **not implemented** in the local website:
+
+- A bounded Stage 3.1 job adapter running `plan → dimensions → scenarios → demonstrate → verify → screen` in an isolated worker.
+- Phase-specific progress and approval gates for the plan and dimensions.
+- Durable and resumable jobs with model/token budgets and cost confirmation.
+- Automatic import of checked/screened candidates into the web review queue, with provenance and counterfactual grouping preserved.
+- Independent held-out agent-task evaluation and authenticated hosted jobs.
+
+Keep PR #5 separate from the later UI/backend integration PR until its interface is designed and validated. Localhost is not a production authorization boundary for an internet-facing service.

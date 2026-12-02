@@ -1,21 +1,22 @@
 # Research status for teammates and faculty
 
-**As of December 2026.** Preserve the distinction between experimental evidence and implemented product features.
+**Stage 3.1 source-import PR #5 (December 2026).** Keep experimental evidence distinct from implemented product capabilities.
 
-## In the published GitHub repository
+## Present in the PR branch
 
-- Original 0.5B synthetic inbox-triage generator, LoRA trainer, and three-arm exact-JSON evaluator in `skill2lora/core.py` and `fixture.py`.
-- Reproducible offline checks and the demo runner.
-- The new local-only skill/harness input preview (UI/API/CLI), with offline tests. No backend teacher or training is wired to this new interface yet.
+- Original 0.5B synthetic inbox-triage generator, LoRA trainer, and exact-JSON evaluator (`core.py`/`fixture.py`), preserved unchanged.
+- Local preview website, versioned localhost API and isolated CPU teacher-distillation job using manually uploaded prompts. The deployed static site does not run model jobs.
+- Imported original Stage 2–2.3 release-runbook research modules, fixtures and test scripts, including 0.5B/3B model/data scaling and compositional generalization tests.
+- Imported Stage 3 skill-derived plan/scenario/demonstration/verification modules and Stage 3.1 behavioral dimensions, controlled counterfactuals, pair judgment and quality screening.
+- Read-only Stage 3.1 source import and dataset-provenance inspection scripts. The tests are mocked/offline and run without ML dependencies in CI.
 
-## In the local working project, not yet published here
+## Evidence and limitations
 
-- Stage 2–2.3 synthetic release-runbook experiments, including 0.5B and 3B generalization comparisons.
-- Stage 3 teacher-based code-review demonstrations and independent model verifier; the first pilot produced 12 examples with 11/12 model-verifier passes, **not** independent correctness or automatic human approval.
-- Stage 3.1 improved behavioral-dimension proposals, natural tasks and paired counterfactuals; its quality pilot and outcomes must not be presumed complete from offline unit tests.
+- Earlier local Stage 3 pilot produced 12 demonstrations, including 11/12 model-verifier passes. These are **model judgments, not independent correctness or human approval**. Original run artifacts and manifests must be preserved separately.
+- The imported Stage 3.1 source has offline contract tests, but **the live cloud-teacher/judge pipeline has not been run in CI**; the earlier local experiments and artifacts are not automatically revalidated by code import.
+- Importing research source does **not** integrate it into the web generation endpoint. The current workbench still uses `core.distill`, not `stage31` or the independent verifier.
+- Hosted authenticated jobs, end-user delivery, weight-space programming and robust transfer evaluation are still open work.
 
-These results need original artifacts, test manifests and compatible source revision imported into an isolated research PR before the team treats them as GitHub-reproducible experiments.
+We have not demonstrated that an arbitrary `SKILL.md` becomes a reliable production specialist. Synthetic exact matches may reflect format learning and template familiarity. Teacher + model-judge agreement is not independent truth. The next study is whether specialists match strong full-skill and script baselines on genuinely held-out tasks at lower total cost.
 
-## Hypotheses and limitations
-
-We have not yet shown that an arbitrary `SKILL.md` can become a safe, reliable specialist or that direct weight-space editing is effective. Synthetic exact matches can reflect output-format learning and template familiarity, not agent tool-use competence. Teacher + model-judge agreement is not independent truth. The key study is whether compact specialists match full-skill baseline task success with lower repeat cost, on source-separated and genuinely novel tasks.
+See [Stage 3.1 handoff](STAGE31_HANDOFF.md) and [Issue #4](https://github.com/evelland/skill-to-lora/issues/4).
