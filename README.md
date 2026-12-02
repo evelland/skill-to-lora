@@ -101,6 +101,8 @@ The hosted frontend cannot run this workflow.
 See [the current Stage 3.1 compiler guide](docs/STAGE31_LOCAL_COMPILER.md).
 The general-purpose architecture and the model-free skill learning blueprint are
 documented in [Learning Compiler Design](docs/LEARNING_COMPILER_DESIGN.md).
+Run `python -m skill2lora.capability_router --help` to inspect a source-grounded
+capability/routing preflight without any model calls or training approval.
 Run `python -m skill2lora.learning_blueprint --help` to inspect an approved
 skill/plan/dimensions contract before generating more data.
 Verifier-quality calibration and evaluation limitations are tracked in
