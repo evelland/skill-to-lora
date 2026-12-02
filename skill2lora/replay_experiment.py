@@ -128,53 +128,25 @@ def _source_inputs(source: Path, mode: str):
     return names, scenarios, pairs, demos
 
 
-def _select_subset(source: Path, rows: list[dict], size: int) -> list[dict]:
-    """Deterministic diagnostic sampling; preserve at least one complete pair.
-
-    Prioritize source-run model-flagged tasks without treating those flags as
-    correct labels. The selection is for debugging, not held-out evaluation.
-    """
-    if type(size) is not int or size < 4 or size > len(rows):
-        raise ValueError("Replay sample size must be 4 through the source count")
-    by_tag = {}
-    units = []
-    for row in rows:
-        tag = row.get("pair_tag")
-        if tag:
-            if tag not in by_tag:
-                group = []
-                by_tag[tag] = group
-                units.append(group)
-            by_tag[tag].append(row)
-        else:
-            units.append([row])
-    pairs = [unit for unit in units if len(unit) == 2]
-    if not pairs:
-        raise ValueError("Diagnostic subset requires a complete counterfactual pair")
-    screens = source / "screened.jsonl"
-    signals = {}
+def plan_replay(source_job: str | Path, *, mode: str,
+                sample_size: int | None = None,
+                call_budget: int | None = None) -> dict:
+    """Free, deterministic selection preview; no model calls or file writes."""
+    from .experiment_planner import plan_selection
+    src = Path(source_job).expanduser()
+    _, rows, _, _ = _source_inputs(src, mode)
+    screens = src / "screened.jsonl"
+    hints = None
     if screens.is_file() and not screens.is_symlink():
-        checked = core.rows_from(screens)
-        if len(checked) == len(rows) and {r["id"] for r in checked} == {
-                r["id"] for r in rows}:
-            for item in checked:
-                signals[item["id"]] = int(
-                    (item.get("verifier") or {}).get("passed") is False or
-                    (item.get("quality_screen") or {}).get("passed") is False)
-    def rank(unit):
-        return (-sum(signals.get(r["id"], 0) for r in unit),
-                min(rows.index(r) for r in unit))
-    chosen_pair = min(pairs, key=rank)
-    selected = set(r["id"] for r in chosen_pair)
-    remaining = size - len(chosen_pair)
-    for unit in sorted((unit for unit in units if unit is not chosen_pair),
-                       key=rank):
-        if len(unit) <= remaining:
-            selected.update(r["id"] for r in unit)
-            remaining -= len(unit)
-    if remaining != 0:
-        raise ValueError("Requested subset cannot be formed without splitting a pair")
-    return [row for row in rows if row["id"] in selected]
+        # Wrong/mismatched signal snapshots cannot claim ground-truth status;
+        # the planner simply ignores them when their IDs/prompts/provenance
+        # are inconsistent with the frozen scenarios.
+        hints = core.rows_from(screens)
+    result = plan_selection(rows, mode=mode, sample_size=sample_size,
+                            call_budget=call_budget, screened=hints)
+    return {
+        **result, "source_scenarios_sha256": _hash(src / "scenarios.jsonl"),
+    }
 
 
 def prepare_replay(source_job: str | Path, out: str | Path, *, mode: str,
@@ -185,13 +157,23 @@ def prepare_replay(source_job: str | Path, out: str | Path, *, mode: str,
                    max_total_tokens: int = 80000,
                    reasoning_effort: str = "low",
                    rates: dict | None = None,
-                   sample_size: int | None = None) -> dict:
+                   sample_size: int | None = None,
+                   call_budget: int | None = None) -> dict:
     """Freeze inputs and create a fresh cost ledger. Does not use API keys."""
     src = Path(source_job).expanduser()
     dest = Path(out).expanduser()
     names, original_rows, original_pairs, original_demos = _source_inputs(src, mode)
-    rows = (_select_subset(src, original_rows, sample_size)
-            if sample_size is not None else original_rows)
+    if sample_size is not None and call_budget is not None:
+        raise ValueError("Choose sample_size OR call_budget, not both")
+    selection = (
+        plan_replay(src, mode=mode, sample_size=sample_size,
+                    call_budget=call_budget)
+        if sample_size is not None or call_budget is not None else None)
+    selected = set(selection["selected_ids"]) if selection else set()
+    if selection is not None and not selected:
+        raise ValueError("Call budget did not select a useful diagnostic sample")
+    rows = ([r for r in original_rows if r["id"] in selected]
+            if selection is not None else original_rows)
     pairs = len({r["pair_tag"] for r in rows if r.get("pair_tag")})
     demos = (None if original_demos is None else [
         row for row in original_demos if row["id"] in {r["id"] for r in rows}])
@@ -248,11 +230,11 @@ def prepare_replay(source_job: str | Path, out: str | Path, *, mode: str,
         for name in names:
             source_file = src / name
             target = dest / name
-            if sample_size is not None and name == "scenarios.jsonl":
+            if selection is not None and name == "scenarios.jsonl":
                 target.write_text(
                     "".join(stage3_data.canonical(r) + "\n" for r in rows),
                     encoding="utf8")
-            elif sample_size is not None and name == "demonstrations.jsonl":
+            elif selection is not None and name == "demonstrations.jsonl":
                 target.write_text(
                     "".join(stage3_data.canonical(r) + "\n" for r in demos),
                     encoding="utf8")
@@ -271,10 +253,11 @@ def prepare_replay(source_job: str | Path, out: str | Path, *, mode: str,
             "source_job_manifest_sha256": _hash(src / "manifest.json"),
             "source_scenarios_sha256": _hash(src / "scenarios.jsonl"),
             "selection": {
-                "kind": "diagnostic_subset_not_holdout" if sample_size is not None
+                "kind": "diagnostic_subset_not_holdout" if selection is not None
                         else "all_frozen_scenarios",
                 "selected_ids": [r["id"] for r in rows],
                 "original_count": len(original_rows),
+                "planner": selection,
             },
             "frozen_files": frozen,
             "config_sha256": _hash(dest / "config.json"),
@@ -292,7 +275,8 @@ def prepare_replay(source_job: str | Path, out: str | Path, *, mode: str,
         raise
     return {"path": str(dest), "status": manifest["status"],
             "mode": mode, "scenario_count": len(rows),
-            "pair_count": pairs, "forecast": forecast}
+            "pair_count": pairs, "forecast": forecast,
+            "selection": manifest["selection"]}
 
 
 def _inspect(root: Path):
@@ -464,11 +448,20 @@ def main(argv=None):
     p.add_argument("--teacher-provider", choices=sorted(PROVIDER_ENV_KEYS))
     p.add_argument("--teacher-model")
     p.add_argument("--max-calls", type=int)
-    p.add_argument("--sample-size", type=int,
-                   help="Optional 4+ case diagnostic subset preserving counterfactual pairs")
+    selection_args = p.add_mutually_exclusive_group()
+    selection_args.add_argument("--sample-size", type=int,
+                   help="Optional 4+ case metadata-balanced diagnostic subset")
+    selection_args.add_argument("--call-budget", type=int,
+                   help="Maximum planned paid model calls for diagnostic sampling")
     p.add_argument("--max-tokens", type=int, default=80000)
     p.add_argument("--effort", default="low", choices=("none", "low", "medium"))
     p.add_argument("--rates", help="Optional local user-maintained rate-card JSON")
+    p = commands.add_parser("plan", help="Free: preview coverage-balanced diagnostic selection")
+    p.add_argument("--from-job", required=True)
+    p.add_argument("--mode", choices=MODES, default="verifier_only")
+    selection_args = p.add_mutually_exclusive_group(required=True)
+    selection_args.add_argument("--sample-size", type=int)
+    selection_args.add_argument("--call-budget", type=int)
     p = commands.add_parser("inspect", help="Free: inspect usage and estimated cost")
     p.add_argument("--root", required=True)
     p.add_argument("--rates")
@@ -486,7 +479,11 @@ def main(argv=None):
             teacher_provider=args.teacher_provider, teacher_model=args.teacher_model,
             max_api_calls=args.max_calls, max_total_tokens=args.max_tokens,
             reasoning_effort=args.effort, rates=load_rates(args.rates),
-            sample_size=args.sample_size)
+            sample_size=args.sample_size, call_budget=args.call_budget)
+    elif args.command == "plan":
+        result = plan_replay(args.from_job, mode=args.mode,
+                             sample_size=args.sample_size,
+                             call_budget=args.call_budget)
     elif args.command == "inspect":
         result = inspect_replay(args.root, rates=load_rates(args.rates))
     else:
