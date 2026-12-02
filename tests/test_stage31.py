@@ -1,9 +1,11 @@
 """Offline contract and integration tests. No network or GPU required."""
 import copy
 import json
+import stat
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from skill2lora import stage31_data as d, stage3_data as old, core
 
@@ -288,6 +290,62 @@ class Stage31Tests(unittest.TestCase):
                           count=20, per_batch=1)
             self.assertEqual(teacher.n, 1)
             self.assertTrue(dest.is_file())
+            self.assertEqual(len(list(Path(tmp).glob('scenarios.normal.rejected-*.json'))), 1)
+
+    def test_rejected_composition_has_private_diagnostics_without_retry(self):
+        class InvalidComposition(Stub):
+            def ask(self, **kwargs):
+                result = super().ask(**kwargs)
+                if kwargs['schema_name'] == 'skill_natural_cases':
+                    for case in result['cases']:
+                        case['dimension_values'] = case['dimension_values'][:1]
+                return result
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plan, dims = self.setup_run(tmp)
+            teacher = InvalidComposition()
+            target = Path(tmp) / 'scenarios.jsonl'
+            only_composition = dict.fromkeys(d.BUCKETS, 0)
+            only_composition['composition'] = 1
+            with patch.object(d, 'quota', return_value=only_composition):
+                with self.assertRaisesRegex(RuntimeError, 'No valid unique composition') as caught:
+                    d.propose(SKILL, plan, dims, target, teacher,
+                              count=20, per_batch=1)
+            self.assertIn('No automatic retry', str(caught.exception))
+            self.assertEqual(teacher.n, 1)
+            files = list(Path(tmp).glob('scenarios.composition.rejected-*.json'))
+            self.assertEqual(len(files), 1)
+            self.assertEqual(stat.S_IMODE(files[0].stat().st_mode), 0o600)
+            report = json.loads(files[0].read_text())
+            self.assertEqual(report['status'], 'rejected_unverified')
+            self.assertEqual(report['bucket'], 'composition')
+            self.assertIn('Not enough behavioral dimension assignments',
+                          report['rejection_reasons'][0]['reason'])
+            self.assertEqual(len(report['raw_model_response']['cases']), 1)
+            self.assertTrue(target.exists())
+
+    def test_rejected_counterfactual_has_private_diagnostics(self):
+        class InvalidPair(Stub):
+            def ask(self, **kwargs):
+                result = super().ask(**kwargs)
+                if kwargs['schema_name'] == 'skill_counterfactual_pairs':
+                    result['pairs'][0]['template'] = 'Missing the mandatory slot'
+                return result
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plan, dims = self.setup_run(tmp)
+            teacher = InvalidPair()
+            only_pairs = dict.fromkeys(d.BUCKETS, 0)
+            only_pairs['counterfactual'] = 2
+            with patch.object(d, 'quota', return_value=only_pairs):
+                with self.assertRaisesRegex(RuntimeError, 'No valid unique counterfactual'):
+                    d.propose(SKILL, plan, dims, Path(tmp) / 'scenarios.jsonl',
+                              teacher, count=20, per_batch=1)
+            self.assertEqual(teacher.n, 1)
+            files = list(Path(tmp).glob('scenarios.counterfactual.rejected-*.json'))
+            self.assertEqual(len(files), 1)
+            report = json.loads(files[0].read_text())
+            self.assertIn('one shared template', report['rejection_reasons'][0]['reason'])
 
     def test_twenty_case_scenario_pilot_single_task_responses(self):
         """Single natural-task JSON outputs plus one pair per counterfactual."""
