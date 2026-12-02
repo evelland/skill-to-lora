@@ -286,5 +286,7 @@ PY
 If the skill matches and either the raw or canonical plan matches, the
 current importer should recover without a new paid plan call. If neither
 plan digest matches, find the original `plan.json` from the same run that
-produced the rejected draft. Re-running analysis would generate a new plan,
-not repair provenance for the old draft.
+produced the rejected draft. You can also import the valid saved plan **without** the mismatched
+rejected draft: reapprove it in the UI and generate fresh dimensions. That
+requires a new dimensions call, but does **not** repeat the paid plan
+analysis. Never alter the draft's hashes to force a match.

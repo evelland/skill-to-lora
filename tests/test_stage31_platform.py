@@ -414,7 +414,7 @@ class StateMachineTests(unittest.TestCase):
             (job["root"] / "plan.json").read_text(), canonical)
         self.assertEqual(json.loads(
             (job["root"] / "dimensions.rejected-imported.json").read_text()), draft)
-        with self.assertRaisesRegex(Stage31Error, "does not match"):
+        with self.assertRaisesRegex(Stage31Error, "plan.json hash differs"):
             self.manager.submit({
                 **REQUEST, "existing_plan":plan,
                 "existing_dimensions_draft":{**draft, "plan_sha256":"wrong"},
