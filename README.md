@@ -26,12 +26,12 @@ The **plan preview** only inspects input and proposes steps; a separate explicit
 
 | Area | Purpose | Current state |
 | --- | --- | --- |
-| [`apps/web/`](apps/web/) | Browser authoring, cost gates and review UX | Local preview + experimental Stage 3.1 compiler on PR #6 |
+| [`apps/web/`](apps/web/) | Browser authoring, cost gates and review UX | Local preview + Stage 3.1 compiler in `main` |
 | [`apps/api/`](apps/api/) | Versioned HTTP interface | Local inspect/preview endpoints |
 | [`apps/cli/`](apps/cli/) | Terminal interface | Local inspect/preview + original demo |
 | [`skill2lora/platform/`](skill2lora/platform/) | Shared preview contracts and transport | Working, tested |
 | [`skill2lora/specification/`](skill2lora/specification/) | Skill/harness parsing, constraints, requirement approval | Planned; preview contract available |
-| [`skill2lora/compiler/`](skill2lora/compiler/) | Teacher generation, behavioral dimensions, evidence verification | Research functions in `skill2lora/stage3_data.py` and `stage31_data.py`; localhost adapter on draft PR #6 |
+| [`skill2lora/compiler/`](skill2lora/compiler/) | Teacher generation, behavioral dimensions, evidence verification | Stage 3/3.1 research functions and localhost adapter in `main`; quality and cost planner on draft PR #8 |
 | [`skill2lora/finetuning/`](skill2lora/finetuning/) | Fine-tuning engines and training manifests | Original `core.py` working; new engine integration pending |
 | [`skill2lora/weightspace/`](skill2lora/weightspace/) | Model patching, difference vectors, weight-space methods | Hypothesis/research |
 | [`skill2lora/evaluation/`](skill2lora/evaluation/) | Task success, generalization, regression, cost | Original `core.py` evaluation working |
@@ -110,3 +110,6 @@ Verifier-quality calibration and evaluation limitations are tracked in
 For low-cost research iterations, [frozen-scenario replay](docs/STAGE31_COST_REPLAY.md)
 reuses prior tasks and, optionally, prior teacher answers; every paid replay
 phase requires explicit authorization and has an independent call/token ledger.
+The **offline experiment planner** can preview a behavior-diverse diagnostic
+subset using `--call-budget`; it will never treat model-judge agreement as
+independent evidence of skill transfer or training readiness.
