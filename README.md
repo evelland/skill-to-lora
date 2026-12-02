@@ -113,3 +113,8 @@ phase requires explicit authorization and has an independent call/token ledger.
 The **offline experiment planner** can preview a behavior-diverse diagnostic
 subset using `--call-budget`; it will never treat model-judge agreement as
 independent evidence of skill transfer or training readiness.
+
+**Research checkpoint:** Feature development is frozen until the complete
+offline test and bounded end-to-end pilot gates in
+[Stage 3.1 Research Checkpoint](docs/RESEARCH_CHECKPOINT.md). Run
+`bash scripts/checkpoint.sh` for the no-API integration regression suite.
