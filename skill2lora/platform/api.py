@@ -12,7 +12,7 @@ from .contracts import SpecError, SpecRequest, describe, preview
 from .generation import JOB_MANAGER, JobError
 from .stage31_jobs import STAGE31_MANAGER, Stage31Error
 
-MAX_BODY_BYTES = 180_000
+MAX_BODY_BYTES = 400_000
 WEB_ROOT = Path(__file__).resolve().parents[2] / "apps" / "web"
 SITE = WEB_ROOT / "index.html"
 ASSETS = {
