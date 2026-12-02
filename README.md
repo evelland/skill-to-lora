@@ -4,7 +4,7 @@
 
 Skill-to-LoRA is a senior-design research platform for compiling a human-readable description of an agent's desired behavior into tested examples and, when justified by evidence, a smaller specialist model. The intended experience is: **describe → demonstrate → verify → specialize → evaluate → deliver**.
 
-> **Project status (development branches):** The original synthetic inbox-triage LoRA demo remains available. The Stage 3.1 research pipeline is connected to a localhost-only compiler with per-stage OpenAI/DeepSeek model selection, explicit billing consent and human approval gates. Changes are in two stacked draft PRs (#5 source import; #6 local compiler, provider adapters and reliability), not yet merged into `main`. Hosted training, long-running bulk jobs, weight-space programming, and end-user delivery are not implemented.
+> **Project status (experimental):** The original synthetic inbox-triage LoRA demo and localhost-only Stage 3.1 compiler are in `main`. Stage 3.1 offers OpenAI/DeepSeek model selection, explicit billing consent, durable local recovery and three human approval gates. The public Vercel site remains a **static preview**, not a hosted model worker. Model-generated demonstrations are unverified candidates; training usefulness and held-out generalization are not yet established. Quality calibration continues in draft PR #8.
 
 ## Explore the platform locally
 
@@ -82,7 +82,7 @@ Start `python -m skill2lora.platform.cli serve` after `pip install -e .` (previe
 The browser preview and tests **do not require PyTorch**: `python -m pip install -e .`.
 For local generation and training, use `python -m pip install -e ".[teacher]"` on Apple Silicon or supported Linux; on **Intel Macs** use `python -m pip install -e ".[teacher-intel]"` with Python 3.10–3.12. PyTorch stopped publishing official macOS Intel wheels after 2.2.2, so the Intel extra pins a compatible stack. CPU generation on Intel may be slow. Verify the environment with `uname -m` and `python --version`. See [generation integration](docs/GENERATION_INTEGRATION.md).
 
-## Stage 3.1 local compiler (experimental integration branch)
+## Stage 3.1 local compiler (experimental)
 
 Stage 3.1 is now wired to a **local-only, BYOK, provider-selectable** workflow with
 three human approval gates: plan, dimensions, and scenarios. Approved plan rules
@@ -94,8 +94,10 @@ rejected-draft import and per-error retry paths have been removed.
 DeepSeek and OpenAI are selectable per stage. Calls are explicitly authorized
 and budget-limited; the compiled training records remain **unapproved** until
 reviewed. Local run checkpointing with explicit billing reauthorization is
-implemented on the integration branch; hosted batch orchestration and
+implemented locally; hosted batch orchestration and
 automated LoRA training remain future work.
 The hosted frontend cannot run this workflow.
 
 See [the current Stage 3.1 compiler guide](docs/STAGE31_LOCAL_COMPILER.md).
+Verifier-quality calibration and evaluation limitations are tracked in
+[the Stage 3.1 quality calibration plan](docs/STAGE31_QUALITY_CALIBRATION.md).
