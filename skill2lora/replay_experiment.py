@@ -138,10 +138,13 @@ def plan_replay(source_job: str | Path, *, mode: str,
     screens = src / "screened.jsonl"
     hints = None
     if screens.is_file() and not screens.is_symlink():
-        # Wrong/mismatched signal snapshots cannot claim ground-truth status;
-        # the planner simply ignores them when their IDs/prompts/provenance
-        # are inconsistent with the frozen scenarios.
-        hints = core.rows_from(screens)
+        # Screening is an optional prioritization hint, never the source of
+        # task identity or training truth. A malformed or mismatched screen
+        # snapshot must not block read-only planning.
+        try:
+            hints = core.rows_from(screens)
+        except (ValueError, KeyError, TypeError, OSError):
+            hints = None
     result = plan_selection(rows, mode=mode, sample_size=sample_size,
                             call_budget=call_budget, screened=hints)
     return {
