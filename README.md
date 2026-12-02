@@ -36,7 +36,7 @@ The **plan preview** only inspects input and proposes steps; a separate explicit
 | [`skill2lora/weightspace/`](skill2lora/weightspace/) | Model patching, difference vectors, weight-space methods | Hypothesis/research |
 | [`skill2lora/evaluation/`](skill2lora/evaluation/) | Task success, generalization, regression, cost | Original `core.py` evaluation working |
 | [`skill2lora/delivery/`](skill2lora/delivery/) | Adapter/harness bundles, model cards, serving | Planned |
-| [`skill2lora/orchestration/`](skill2lora/orchestration/) | Job lifecycle, resumability, approvals, budgets | In-memory localhost approvals and limits implemented; durable resume planned |
+| [`skill2lora/orchestration/`](skill2lora/orchestration/) | Job lifecycle, resumability, approvals, budgets | Local persistent run manifests, explicit resume/reauthorization and approvals; hosted queue planned |
 | [`research/`](research/) | Experimental research and honest limitations | Documentation |
 | [`docs/`](docs/) | Architecture, interfaces, ownership, roadmap, faculty summary | Documentation |
 | [`scripts/`](scripts/) | Original synthetic demo and local development tools | Original demo preserved |
@@ -93,7 +93,9 @@ rejected-draft import and per-error retry paths have been removed.
 
 DeepSeek and OpenAI are selectable per stage. Calls are explicitly authorized
 and budget-limited; the compiled training records remain **unapproved** until
-reviewed. Persistent batch jobs and automated LoRA training are future work.
+reviewed. Local run checkpointing with explicit billing reauthorization is
+implemented on the integration branch; hosted batch orchestration and
+automated LoRA training remain future work.
 The hosted frontend cannot run this workflow.
 
 See [the current Stage 3.1 compiler guide](docs/STAGE31_LOCAL_COMPILER.md).
