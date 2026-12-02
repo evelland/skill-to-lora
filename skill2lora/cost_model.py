@@ -104,7 +104,7 @@ def forecast_replay(source_root: str | Path, *, mode: str, teacher_identity: str
     missing = []
     total = Decimal(0)
     for phase in ("demonstrations", "verification", "pair_review"):
-        if phase not in required:
+        if phase not in required or required[phase] == 0:
             continue
         n = required[phase]
         measured = samples["phases"].get(phase, {})
