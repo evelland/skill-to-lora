@@ -179,7 +179,10 @@ class CostAndReplayTests(unittest.TestCase):
             self.assertEqual(ready["scenario_count"],1)
             self.assertEqual(ready["pair_count"],0)
             self.assertEqual(ready["forecast"]["projected_paid_calls"],1)
-            self.assertEqual(ready["forecast"]["missing_estimate_components"],[])
+            self.assertNotIn("pair_review:historical_usage",
+                             ready["forecast"]["missing_estimate_components"])
+            # No user rate card was supplied, so a dollar total is unknown.
+            self.assertIsNone(ready["forecast"]["estimated_total_usd_if_fully_priced"])
             manifest=json.loads((out/"replay_manifest.json").read_text())
             self.assertEqual(manifest["phases"],["verification","screen"])
             self.assertEqual(manifest["selection"]["planner"]["projected_paid_calls"],1)
