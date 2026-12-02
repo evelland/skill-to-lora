@@ -139,7 +139,6 @@ def fit(run: str | Path, size: int, device: str='auto', epochs: int=3):
 def evaluate(run: str | Path, split: str, size: int, device: str='auto', max_new_tokens: int=160) -> Path:
     if split not in SPLITS or size not in (1200, 3000):
         raise ValueError('Invalid split or size')
-    import torch
     run = Path(run)
     model_name = SMALL if size == 3000 else LARGE
     check_adapter(run, size, model_name)
@@ -155,6 +154,7 @@ def evaluate(run: str | Path, split: str, size: int, device: str='auto', max_new
         contexts = stage21.prompt_contexts(
             Path('skills/release-runbook/SKILL.md').read_text(encoding='utf8'),
             Path('skills/release-runbook/SHORT.md').read_text(encoding='utf8'), controls)
+    import torch
     selected_device = core.device_name(device, torch)
     tokenizer, model = core.load_model(model_name, torch, selected_device,
                                        adapter=str(run / f'train_{size}' / 'adapter'))

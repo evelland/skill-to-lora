@@ -37,7 +37,6 @@ def validate_loss(tokenizer, model, rows, device, torch, max_length):
 def fit(split_dir: str | Path, skill: str | Path, plan: str | Path, out: str | Path,
         *, model_name=MODEL_3B, device='auto', epochs=3, seed=42, lr=1e-4,
         grad_accum=2, max_length=768, min_train=32, patience=1) -> dict:
-    import torch
     manifest = data.verify_split(split_dir, plan, skill)
     split = Path(split_dir)
     output = Path(out)
@@ -50,6 +49,7 @@ def fit(split_dir: str | Path, skill: str | Path, plan: str | Path, out: str | P
                          'Use a larger reviewed dataset before drawing conclusions')
     if epochs < 1 or grad_accum < 1 or max_length < 64 or lr <= 0:
         raise ValueError('Invalid training parameters')
+    import torch
     torch.manual_seed(seed)
     random.seed(seed)
     target_device = core.device_name(device, torch)
@@ -126,7 +126,6 @@ def fit(split_dir: str | Path, skill: str | Path, plan: str | Path, out: str | P
 
 def evaluate(split_dir: str | Path, skill: str | Path, plan_path: str | Path,
              adapter_dir: str | Path, out: str | Path, *, device='auto', max_new_tokens=240):
-    import torch
     manifest = data.verify_split(split_dir, plan_path, skill)
     rows = core.rows_from(Path(split_dir) / 'test.jsonl')
     training = json.loads((Path(adapter_dir) / 'training.json').read_text(encoding='utf8'))
@@ -134,6 +133,7 @@ def evaluate(split_dir: str | Path, skill: str | Path, plan_path: str | Path,
         training['base_model'] == '' or training['skill_sha256'] != manifest['skill_sha256']):
         raise ValueError('Adapter cannot be paired with this frozen evaluation data')
     path = data._exclusive(out)
+    import torch
     target_device = core.device_name(device, torch)
     tokenizer, model = core.load_model(training['base_model'], torch, target_device,
                                        adapter=str(Path(adapter_dir) / 'adapter'))

@@ -131,7 +131,6 @@ def evaluate_split(run: str | Path, split: str, *, model_name=MODEL, device="aut
                    short_skill="skills/release-runbook/SHORT.md", max_new_tokens=160):
     if split not in SPLITS:
         raise ValueError("Unknown split")
-    import torch
     run = Path(run)
     validate_manifests(run, model_name)
     out = run / "eval" / (split + ".json")
@@ -141,6 +140,7 @@ def evaluate_split(run: str | Path, split: str, *, model_name=MODEL, device="aut
     controls = core.rows_from(run / "data" / "control_train.jsonl")
     contexts = prompt_contexts(Path(full_skill).read_text(encoding="utf8"),
                                Path(short_skill).read_text(encoding="utf8"), controls)
+    import torch
     device = core.device_name(device, torch)
     tok, model = core.load_model(model_name, torch, device, adapter=str(run / "control"))
     model.load_adapter(str(run / "curriculum"), adapter_name="curriculum", is_trainable=False)

@@ -83,13 +83,13 @@ def generation_request(skill_text: str, bucket: str, n: int, seed: int) -> str:
 
 def generate(skill: str | Path, out: str | Path, *, model_name=DEFAULT_TEACHER,
              device='auto', count=18, per_batch=3, seed=31415) -> dict:
-    import torch
     if count < len(BUCKETS) or per_batch < 1 or per_batch > 6:
         raise ValueError('At least six scenarios; 1-6 candidates per batch')
     dest = _exclusive_path(out)
     txt = Path(skill).read_text(encoding='utf8')
     if len(txt.strip()) < 60:
         raise ValueError('Skill is too short to derive useful demonstrations')
+    import torch
     selected = core.device_name(device, torch)
     tokenizer, model = core.load_model(model_name, torch, selected)
     model.eval()

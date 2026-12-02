@@ -75,7 +75,6 @@ def score_records(records, arms):
 def evaluate(run: str | Path, split: str, model_name=MODEL, device='auto', max_new_tokens=160):
     if split not in SPLITS:
         raise ValueError('Unknown test split')
-    import torch
     run = Path(run)
     manifest = check_adapters(run, ('train_320', 'train_1200'), model_name)
     require_frozen(run, (split,))
@@ -91,6 +90,7 @@ def evaluate(run: str | Path, split: str, model_name=MODEL, device='auto', max_n
     )
     if core.sha256_file('skills/release-runbook/SKILL.md') != manifest['skill_sha256']:
         raise AssertionError('Runbook changed since data generation')
+    import torch
     device = core.device_name(device, torch)
     tokenizer, model = core.load_model(model_name, torch, device,
                                        adapter=str(run / 'train_320' / 'adapter'))
