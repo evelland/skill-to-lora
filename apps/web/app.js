@@ -8,7 +8,7 @@
   const sections = ['define', 'review', 'pipeline'];
   const current = { kind: 'skill', plan: null, records: [], selected: 0, prompts: [], generated: [], workerReady: false, running: false,
     stage31: {id: null, polling: false, artifact: null, screened: [], audit: null,
-      existingPlanText: null} };
+      existingPlanText: null, sourceHash: null} };
   const MAX_CHARS = 80000;
   const MAX_JSONL_BYTES = 5_000_000;
   const MAX_EXAMPLES = 250;
@@ -349,6 +349,8 @@
     current.stage31.id = id;
     $('stage31-jobid').value = id;
     $('stage31-cancel').disabled = !id;
+    $('stage31-resume').disabled = true;
+    current.stage31.sourceHash = null;
     updateStage31Button();
   }
   function stage31RenderArtifact(artifact) {
@@ -377,19 +379,29 @@
         const job = await readJson(await fetch('/v1/stage31-jobs/' + currentJob.id,
           {cache: 'no-store'}));
         const usage = job.usage || {};
+        currentJob.sourceHash = job.source_sha256;
+        $('stage31-resume').disabled = !job.resumable;
         stage31Status('job ' + currentJob.id.slice(0, 8) +
           ' · ' + job.phase + ' · ' + job.status +
           ' · calls: ' + (usage.calls ?? '?') + '/' + job.max_api_calls +
           ' · reported tokens: ' + (usage.reported_tokens ?? '?') + '/' + job.max_total_tokens +
+          ' · scenarios accepted: ' + (job.accepted_scenarios ?? '?') + '/' + job.count +
           ' · ' + Object.entries(usage.by_model || {}).map(([model, totals]) =>
             model + ': ' + totals.calls + ' calls').join(', '));
-        if (job.status === 'failed' || job.status === 'cancelled') {
+        if (job.status === 'failed' || job.status === 'interrupted') {
           $('stage31-cancel').disabled = true;
-          currentJob.id = null;
-          updateStage31Button();
-          throw new Error(job.status === 'cancelled' ?
-            'Job cancelled. No further phases will run.' :
-            (job.error || 'Stage 3.1 job failed. Review saved artifacts before a new job.'));
+          const detail = (job.error || 'Stage 3.1 job stopped.') +
+            ' ' + (job.accepted_scenarios ?? 0) + ' scenarios saved. ' +
+            'Review diagnostics, then click Resume with renewed API consent; no calls restart automatically.';
+          stage31Status(detail);
+          setError('input-error', detail);
+          return;
+        }
+        if (job.status === 'cancelled') {
+          $('stage31-cancel').disabled = true;
+          $('stage31-resume').disabled = true;
+          stage31Status('Job cancelled; it cannot resume.');
+          return;
         }
         if (job.status === 'awaiting_plan_approval' ||
             job.status === 'awaiting_dimensions_approval' ||
@@ -403,6 +415,7 @@
         }
         if (job.status === 'completed') {
           $('stage31-cancel').disabled = true;
+          $('stage31-resume').disabled = true;
           $('stage31-review').hidden = true;
           const screened = await readJson(await fetch('/v1/stage31-jobs/' +
             currentJob.id + '/candidates', {cache:'no-store'}));
@@ -466,6 +479,40 @@
       stage31SetJob(job.job_id);
       stage31Observe();
     } catch (error) {
+      setError('input-error', error.message);
+      stage31Status(error.message);
+    }
+  });
+  $('stage31-resume').addEventListener('click', async () => {
+    const id = current.stage31.id;
+    if (!IS_LOCAL || !id || !current.stage31.sourceHash) return;
+    if (!$('stage31-consent').checked) {
+      setError('input-error', 'Renewed API billing consent is required for recovery.');
+      return;
+    }
+    $('stage31-resume').disabled = true;
+    try {
+      const api_keys = {
+        ...($('stage31-openai-key').value.trim() ?
+          {openai:$('stage31-openai-key').value.trim()} : {}),
+        ...($('stage31-deepseek-key').value.trim() ?
+          {deepseek:$('stage31-deepseek-key').value.trim()} : {}),
+      };
+      await readJson(await fetch('/v1/stage31-jobs/' + id + '/resume', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          acknowledge_api_billing:true,
+          source_sha256:current.stage31.sourceHash,
+          api_keys,
+        }),
+      }));
+      $('stage31-openai-key').value = '';
+      $('stage31-deepseek-key').value = '';
+      setError('input-error', '');
+      stage31Status('Recovery authorized. Checking the saved checkpoint.');
+      stage31Observe();
+    } catch (error) {
+      $('stage31-resume').disabled = false;
       setError('input-error', error.message);
       stage31Status(error.message);
     }
