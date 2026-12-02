@@ -631,6 +631,7 @@
     $('stat-approved').textContent = t.approved;
     $('stat-flagged').textContent = t.flagged;
     $('download-reviewed').disabled = t.total === 0 || t.reviewed !== t.total;
+    $('download-diagnostics').disabled = t.total === 0;
     $('review-queue-count').textContent = `${t.reviewed} / ${t.total} decided`;
   }
   function renderQueue() {
@@ -736,6 +737,20 @@
   }
   $('approve-candidate').addEventListener('click', () => decide(true));
   $('reject-candidate').addEventListener('click', () => decide(false));
+  $('download-diagnostics').addEventListener('click', () => {
+    if (!current.records.length) return;
+    // This is a diagnostic snapshot, not a reviewed training artifact. Drop
+    // any in-progress/previous human decisions so nobody can confuse a quick
+    // debugging export with individual training-data approval.
+    const rows = current.records.map(row => ({
+      ...row,
+      human_review: {approved:false, note:''},
+      diagnostic_export: {status:'unreviewed_for_debugging_only'}
+    }));
+    downloadFile('stage31-diagnostic.jsonl',
+      rows.map(row => JSON.stringify(row)).join('\n') + '\n',
+      'application/x-ndjson');
+  });
   $('download-reviewed').addEventListener('click', () => {
     const t = reviewTotals();
     if (t.total && t.reviewed === t.total) downloadFile('review.jsonl', current.records.map((row) => JSON.stringify(row)).join('\n')+'\n', 'application/x-ndjson');
