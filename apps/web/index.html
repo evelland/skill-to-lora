@@ -63,6 +63,86 @@
           </div>
           <div class="generation-footer"><span class="tiny-meta" id="generation-status" role="status" aria-live="polite">Requires local Python worker; Vercel hosts the static UI.</span><button class="button button-text" id="download-raw" type="button" disabled>↓ unverified.jsonl</button></div>
         </div>
+        <div class="generation-panel" id="stage31-panel">
+          <div class="card-bar"><span class="panel-label">$ compile / stage 3.1</span><span class="tiny-meta">LOCALHOST ONLY · CLOUD API</span></div>
+          <p class="verifier-note">Compile a SKILL.md into rule-grounded behavioral dimensions and training examples. Reuse a saved approved plan if available; subjective dimension-quality warnings are reviewed instead of triggering repeat API calls.</p>
+          <div class="generation-controls">
+            <button class="button button-outline" id="stage31-import-plan" type="button">↑ reuse approved plan.json</button>
+            <input id="stage31-plan-file" type="file" accept=".json,application/json" hidden>
+            <span class="tiny-meta" id="stage31-plan-state">new plan will be generated</span>
+          </div>
+          <div class="generation-controls">
+            <label class="field-label" for="stage31-analysis-provider">analysis + dimensions</label>
+            <select id="stage31-analysis-provider" aria-label="Analysis provider"><option value="deepseek" selected>DeepSeek</option><option value="openai">OpenAI</option></select>
+            <input id="stage31-analysis" type="text" spellcheck="false" value="deepseek-v4-pro" aria-label="Analysis model">
+            <label class="field-label" for="stage31-scenario-provider">scenario author</label>
+            <select id="stage31-scenario-provider" aria-label="Scenario provider"><option value="deepseek" selected>DeepSeek</option><option value="openai">OpenAI</option></select>
+            <input id="stage31-scenario" type="text" spellcheck="false" value="deepseek-flash" aria-label="Scenario generator model">
+            <label class="field-label" for="stage31-teacher-provider">demonstration teacher</label>
+            <select id="stage31-teacher-provider" aria-label="Demonstration provider"><option value="deepseek" selected>DeepSeek</option><option value="openai">OpenAI</option></select>
+            <input id="stage31-teacher" type="text" spellcheck="false" value="deepseek-flash" aria-label="Demonstration model">
+            <label class="field-label" for="stage31-judge-provider">independent judge</label>
+            <select id="stage31-judge-provider" aria-label="Independent judge provider"><option value="openai" selected>OpenAI</option><option value="deepseek">DeepSeek</option></select>
+            <input id="stage31-judge" type="text" spellcheck="false" value="gpt-6-luna" aria-label="Independent verifier model">
+            <label class="field-label" for="stage31-count">examples</label>
+            <select id="stage31-count" aria-label="Stage 3.1 examples">
+              <option value="20" selected>20</option><option value="30">30</option>
+              <option value="40">40</option><option value="50">50</option>
+            </select>
+          </div>
+          <div class="generation-controls">
+            <label class="field-label" for="stage31-calls">call ceiling</label>
+            <input id="stage31-calls" type="number" min="20" max="120" value="72" aria-label="Maximum model-level calls">
+            <label class="field-label" for="stage31-tokens">reported token ceiling</label>
+            <input id="stage31-tokens" type="number" min="15000" max="500000" step="5000" value="80000" aria-label="Reported token ceiling">
+            <label class="field-label" for="stage31-analysis-output">plan / dimensions output</label>
+            <input id="stage31-analysis-output" type="number" min="3000" max="12000" step="1000" value="8000" aria-label="Maximum output tokens for plan and dimensions">
+            <label class="field-label" for="stage31-effort">reasoning</label>
+            <select id="stage31-effort" aria-label="Reasoning effort"><option value="none" selected>none (DeepSeek fast)</option><option value="low">low</option><option value="medium">medium</option></select>
+          </div>
+          <p class="verifier-note">The plan/dimensions output allowance defaults to 8,000 tokens, separately from the smaller limits for bulk examples. DeepSeek reasoning defaults to none to reduce truncation. The overall reported-token ceiling still applies, but paid, incomplete calls may consume tokens. Model availability and verification quality must be checked before training.</p>
+          <div class="generation-controls">
+            <label class="field-label" for="stage31-openai-key">OpenAI API key</label>
+            <input id="stage31-openai-key" type="password" autocomplete="off" spellcheck="false" placeholder="optional if configured on server" aria-label="OpenAI API key">
+            <label class="field-label" for="stage31-deepseek-key">DeepSeek API key</label>
+            <input id="stage31-deepseek-key" type="password" autocomplete="off" spellcheck="false" placeholder="optional if configured on server" aria-label="DeepSeek API key">
+          </div>
+          <p class="verifier-note">Keys go only to this localhost backend when you start or explicitly resume a job. They aren't stored in browser storage, job files or Git and are cleared from these fields after submission. Browser extensions or local processes may still access them. Do not use this unauthenticated workbench over the public internet.</p>
+          <label class="stage31-consent"><input type="checkbox" id="stage31-consent"> I authorize paid model requests to the selected external API providers using my credentials.</label>
+          <div class="generation-controls">
+            <button class="button button-primary" id="start-stage31" type="button" disabled>analyze skill ↵</button>
+            <label class="sr-only" for="stage31-jobid">Reconnect by job ID</label>
+            <input type="text" spellcheck="false" id="stage31-jobid" placeholder="job ID to reconnect" aria-label="Existing Stage 3.1 job ID">
+            <button type="button" id="stage31-reconnect" class="button button-outline">reconnect</button>
+            <button type="button" id="stage31-resume" class="button button-outline" disabled>resume · authorize calls</button>
+            <button type="button" id="stage31-cancel" class="button button-outline" disabled>stop job</button>
+          </div>
+          <div class="generation-footer">
+            <span class="tiny-meta" id="stage31-status" role="status" aria-live="polite">Plan → approve → dimensions → approve → generate → verify → review.</span>
+          </div>
+          <div id="stage31-review" class="stage31-review" hidden>
+            <div class="card-bar"><span class="panel-label" id="stage31-artifact-title">review source-grounded plan</span><span class="state-pill">HUMAN GATE</span></div>
+            <p class="verifier-note">Review the complete artifact below before proceeding. After scenarios, this is your final opportunity to inspect the proposed tasks and current token usage before the per-example demonstrations and judgments begin. Approval authorizes the next billable phase.</p>
+            <p id="stage31-review-warnings" class="verifier-note" hidden></p>
+            <pre id="stage31-artifact" class="data-pre stage31-artifact"></pre>
+            <div id="stage31-edit-panel" hidden>
+              <p class="verifier-note">Edit dimensions, values, rule IDs, and risks as JSON. The server regenerates exact source quotations from approved rule IDs and rechecks hard constraints before saving.</p>
+              <textarea id="stage31-edit-json" rows="16" spellcheck="false" aria-label="Edit behavioral dimensions JSON"></textarea>
+              <div class="action-line">
+                <button id="stage31-save-edit" class="button button-outline" type="button">save revised dimensions</button>
+                <button id="stage31-cancel-edit" class="button button-text" type="button">cancel editing</button>
+              </div>
+            </div>
+            <div class="action-line">
+              <button id="stage31-edit" class="button button-outline" type="button" hidden>edit dimensions</button>
+              <button id="stage31-approve" class="button button-primary" type="button">approve and continue ↵</button>
+            </div>
+          </div>
+          <div class="generation-footer">
+            <button class="button button-outline" type="button" id="stage31-download" disabled>↓ screened.jsonl</button>
+            <button class="button button-text" type="button" id="stage31-audit-download" disabled>↓ audit.json</button>
+          </div>
+        </div>
         <div role="alert" id="input-error" class="form-error" hidden></div>
         <div class="results-card" id="plan-area" hidden>
           <div class="card-bar"><span class="panel-label">$ plan</span><span class="state-pill">DRY RUN</span></div>

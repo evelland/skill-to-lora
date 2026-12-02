@@ -16,5 +16,6 @@ jobs:
       - run: python -m skill2lora.stage3 --help
       - run: python -m skill2lora.stage31 --help
       - run: python -m skill2lora.platform.stage31_intake --help
+      - run: node --check apps/web/app.js
       - run: python -m unittest discover -s tests -v
       - run: python -m skill2lora generate-demo --out /tmp/skill2lora-smoke --train-per-family 2 --test-per-family 1

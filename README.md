@@ -4,7 +4,7 @@
 
 Skill-to-LoRA is a senior-design research platform for compiling a human-readable description of an agent's desired behavior into tested examples and, when justified by evidence, a smaller specialist model. The intended experience is: **describe → demonstrate → verify → specialize → evaluate → deliver**.
 
-> **Project status:** The original, working synthetic inbox-triage LoRA demo is preserved. A local website/API/CLI preview and **bounded local teacher-generation job bridge** are available. On the Stage 3.1 research-import branch (PR #5), the original Stage 2–3.1 code, tests, and fixtures are present; **these CLIs are not yet connected to the website**, nor merged into `main`. Weight-space programming, hosted jobs, and end-user delivery are proposed workstreams, not implemented features.
+> **Project status (development branches):** The original synthetic inbox-triage LoRA demo remains available. The Stage 3.1 research pipeline is connected to a localhost-only compiler with per-stage OpenAI/DeepSeek model selection, explicit billing consent and human approval gates. Changes are in two stacked draft PRs (#5 source import; #6 local compiler, provider adapters and reliability), not yet merged into `main`. Hosted training, long-running bulk jobs, weight-space programming, and end-user delivery are not implemented.
 
 ## Explore the platform locally
 
@@ -26,17 +26,17 @@ The **plan preview** only inspects input and proposes steps; a separate explicit
 
 | Area | Purpose | Current state |
 | --- | --- | --- |
-| [`apps/web/`](apps/web/) | Browser authoring experience and approval UX | Local input/plan preview |
+| [`apps/web/`](apps/web/) | Browser authoring, cost gates and review UX | Local preview + experimental Stage 3.1 compiler on PR #6 |
 | [`apps/api/`](apps/api/) | Versioned HTTP interface | Local inspect/preview endpoints |
 | [`apps/cli/`](apps/cli/) | Terminal interface | Local inspect/preview + original demo |
 | [`skill2lora/platform/`](skill2lora/platform/) | Shared preview contracts and transport | Working, tested |
 | [`skill2lora/specification/`](skill2lora/specification/) | Skill/harness parsing, constraints, requirement approval | Planned; preview contract available |
-| [`skill2lora/compiler/`](skill2lora/compiler/) | Teacher generation, behavioral dimensions, evidence verification | Research sources imported on PR #5; web adapter pending |
+| [`skill2lora/compiler/`](skill2lora/compiler/) | Teacher generation, behavioral dimensions, evidence verification | Research functions in `skill2lora/stage3_data.py` and `stage31_data.py`; localhost adapter on draft PR #6 |
 | [`skill2lora/finetuning/`](skill2lora/finetuning/) | Fine-tuning engines and training manifests | Original `core.py` working; new engine integration pending |
 | [`skill2lora/weightspace/`](skill2lora/weightspace/) | Model patching, difference vectors, weight-space methods | Hypothesis/research |
 | [`skill2lora/evaluation/`](skill2lora/evaluation/) | Task success, generalization, regression, cost | Original `core.py` evaluation working |
 | [`skill2lora/delivery/`](skill2lora/delivery/) | Adapter/harness bundles, model cards, serving | Planned |
-| [`skill2lora/orchestration/`](skill2lora/orchestration/) | Job lifecycle, resumability, approvals, budgets | Planned |
+| [`skill2lora/orchestration/`](skill2lora/orchestration/) | Job lifecycle, resumability, approvals, budgets | Local persistent run manifests, explicit resume/reauthorization and approvals; hosted queue planned |
 | [`research/`](research/) | Experimental research and honest limitations | Documentation |
 | [`docs/`](docs/) | Architecture, interfaces, ownership, roadmap, faculty summary | Documentation |
 | [`scripts/`](scripts/) | Original synthetic demo and local development tools | Original demo preserved |
@@ -81,3 +81,21 @@ Start `python -m skill2lora.platform.cli serve` after `pip install -e .` (previe
 
 The browser preview and tests **do not require PyTorch**: `python -m pip install -e .`.
 For local generation and training, use `python -m pip install -e ".[teacher]"` on Apple Silicon or supported Linux; on **Intel Macs** use `python -m pip install -e ".[teacher-intel]"` with Python 3.10–3.12. PyTorch stopped publishing official macOS Intel wheels after 2.2.2, so the Intel extra pins a compatible stack. CPU generation on Intel may be slow. Verify the environment with `uname -m` and `python --version`. See [generation integration](docs/GENERATION_INTEGRATION.md).
+
+## Stage 3.1 local compiler (experimental integration branch)
+
+Stage 3.1 is now wired to a **local-only, BYOK, provider-selectable** workflow with
+three human approval gates: plan, dimensions, and scenarios. Approved plan rules
+supply source quotations deterministically; short dimension/value labels become
+review warnings rather than fatal model errors. At the dimensions gate, users
+can edit and revalidate JSON without another model call. The accumulated
+rejected-draft import and per-error retry paths have been removed.
+
+DeepSeek and OpenAI are selectable per stage. Calls are explicitly authorized
+and budget-limited; the compiled training records remain **unapproved** until
+reviewed. Local run checkpointing with explicit billing reauthorization is
+implemented on the integration branch; hosted batch orchestration and
+automated LoRA training remain future work.
+The hosted frontend cannot run this workflow.
+
+See [the current Stage 3.1 compiler guide](docs/STAGE31_LOCAL_COMPILER.md).

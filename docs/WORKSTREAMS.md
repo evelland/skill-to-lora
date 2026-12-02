@@ -5,8 +5,8 @@ One accountable owner per component; pair review when changing cross-component c
 | Workstream | Home | First reviewable deliverable | Owner |
 | --- | --- | --- | --- |
 | User experience | `apps/web/` | Skill/harness input, progress, verification review | TBD |
-| API, CLI and orchestration | `apps/api/`, `apps/cli/`, `skill2lora/platform/`, `orchestration/` | Versioned jobs, budgets/cancel, parity between clients | TBD |
-| Skill-to-data compiler | `skill2lora/compiler/` | Import Stage 3.1, source-verified dimensions, counterfactual pairs, quality screens | TBD |
+| API, CLI and orchestration | `apps/api/`, `apps/cli/`, `skill2lora/platform/stage31_jobs.py`, planned `orchestration/` | Local disk checkpoint/recovery and approval/budget controls; hosted orchestration remains planned | TBD |
+| Skill-to-data compiler | `skill2lora/stage3_data.py`, `skill2lora/stage31_data.py`, planned `compiler/` | Source-grounded dimensions, candidate validation, controlled pairs, evidence screens | TBD |
 | Fine-tuning | `skill2lora/finetuning/`, legacy `core.py` | Reproducible Qwen 3B LoRA on reviewed data | TBD |
 | Weight-space programming | `skill2lora/weightspace/` | Narrow, falsifiable weight-delta/patch experiment | TBD |
 | Evaluation | `skill2lora/evaluation/` | Held-out real task outcomes, matched baselines, regressions | TBD |

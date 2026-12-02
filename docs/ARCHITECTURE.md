@@ -16,11 +16,11 @@ The platform must humanize the interface without hiding uncertainty, API costs, 
          └──────────┬────────────┘
                     │ shared SpecRequest / SkillSpec
          ┌──────────▼────────────┐
-         │ orchestration         │  ← planned; runs, budgets, cancellation
+         │ orchestration         │  ← local disk jobs + gated manual recovery
          └──────────┬────────────┘
                     │
          ┌──────────▼────────────┐
-         │ skill/data compiler   │  ← local Stage 3.1, pending GitHub import
+         │ skill/data compiler   │  ← draft PR #6 (stacked on #5)
          │ analyze → scenarios   │
          │ teacher → verification│
          └──────────┬────────────┘
@@ -53,10 +53,18 @@ LoRA is the tested training mechanism. Direct weight-space programming is a *sep
 
 Skill source text, external prompts and tool outputs are untrusted. A teacher's proposed demonstration must not become approved training data merely because a second model agrees. Keep provenance, source-group splits, counterfactual-pair integrity and independent evaluation. Public release requires compatible model revision, license review, performance/regression results and rollback/limitations.
 
-## What exists today
+## Current implementation status (development branches, not `main`)
 
-1. `skill2lora/core.py` and `fixture.py`: synthetic data, training and three-arm exact-JSON evaluation.
-2. `skill2lora/platform/`: shared local preview service and static website, with no model calls.
-3. Locally developed Stage 2–3.1: stronger teacher, scenario coverage, 3B LoRA and verification, **not yet in the GitHub tree**.
+1. `skill2lora/core.py` and `fixture.py`: original synthetic data, LoRA training and three-arm exact-JSON evaluation.
+2. Draft PR #5: imports authentic Stage 2–3.1 research sources, test fixtures, CLI entrypoints and provenance checks.
+3. Draft PR #6 (stacked on #5): localhost Stage 3.1 compilation worker, three review/approval gates, provider-neutral model calls, token/call controls, diagnostics and unapproved candidate handoff. This is not the legacy `core.distill` endpoint.
+4. **Not implemented:** authenticated hosted processing or a multi-user durable job queue, automated arbitrary-skill ground truth, independent held-out validation for arbitrary agents, finished weight-patch methods, or specialist delivery.
 
-No hosted web service, orchestrator, secure job queue, automatic arbitrary-skill ground truth, weight-patch engine, or agent deployment service is represented as implemented.
+### Compiler validity boundaries
+
+- **Structural validity** is deterministic: complete prompt, acceptable source/provenance, known rule references, distinct allowed dimension assignments, and valid pair invariants.
+- **Annotation completeness** is not the same as task validity. Schema-valid but empty `state_facts` is recorded as a warning on an unverified candidate, never silently filled with fabricated evidence.
+- **Semantic correctness and training eligibility** require independent evaluation and human review. A generated example, even one passing the machine quality screen, is not automatically approved.
+- Each expensive stage must be explicit, budgeted, and ultimately resumable from verified checkpoints without redoing accepted work.
+
+The current branch has offline test coverage but is not yet proven by a successful, reviewed live end-to-end pilot.
