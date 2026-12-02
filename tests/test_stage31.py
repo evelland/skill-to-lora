@@ -19,6 +19,18 @@ class Stub:
 
     def ask(self,*,instructions,user,schema,schema_name):
         self.n+=1
+        if schema_name=='skill_analysis':
+            return {'name':'patch-review','goal':'Review patch text',
+                    'output_mode':'json','output_contract':'Exact JSON keys',
+                    'output_keys':['verdict','summary','findings','tests_to_run'],
+                    'rules':[
+                        {'id':'R1','requirement':'Ground findings in evidence',
+                         'source_quote':'Every finding MUST be grounded in a specific changed line'},
+                        {'id':'R2','requirement':'Preserve the required output format',
+                         'source_quote':'Output ONLY one JSON object with exactly these keys:'}],
+                    'failure_modes':['Unsupported conclusions'],
+                    'success_criteria':['Source-grounded JSON'],
+                    'ambiguous_points':[]}
         if schema_name=='skill_behavior_dimensions':
             return {'dimensions':[
                 {'id':'D1','name':'Severity of defect','description':'Different severity affects decisions',
@@ -618,8 +630,13 @@ Identify code and compatibility problems from the patch evidence.
 
     def test_full_mock_pipeline_without_api(self):
         with tempfile.TemporaryDirectory() as tmp:
-            plan,dims=self.setup_run(tmp)
             root=Path(tmp)
+            # Start from the actual grounded analysis code, not a prebuilt
+            # plan fixture: SKILL.md -> plan -> dimensions -> final audit.
+            plan=root/'plan.json'
+            self.assertEqual(old.analyze(SKILL,plan,Stub())['rules'],2)
+            dims=root/'dimensions.json'
+            d.dimensions(SKILL,plan,dims,Stub())
             scenarios=root/'scenarios.jsonl';d.propose(SKILL,plan,dims,scenarios,Stub(),count=20)
             demos=root/'demos.jsonl';old.demonstrate(SKILL,plan,scenarios,demos,Stub())
             checked=root/'checked.jsonl';old.verify(SKILL,plan,demos,checked,Stub('independent'))
