@@ -18,7 +18,7 @@ ALLOWED_EXTRA_MODULES = {"skillprep.py", "runbook.py", "data22.py", "train22.py"
 
 
 def allowed_path(value: str) -> str | None:
-    """Recognize only source, tests, scripts and the patch-review fixture."""
+    """Recognize only source, tests, scripts and explicitly approved skill fixtures."""
     if value.startswith("/") or value.startswith("\\"):
         return None
     path = PurePosixPath(value)
@@ -43,7 +43,8 @@ def allowed_path(value: str) -> str | None:
             name = rel[1]
             if name.startswith("test_stage") and name.endswith(".py"):
                 return "/".join(rel)
-        if rel == ("skills", "patch-review", "SKILL.md"):
+        if rel in {("skills", "patch-review", "SKILL.md"),
+                   ("skills", "release-runbook", "SKILL.md")}:
             return "/".join(rel)
     return None
 

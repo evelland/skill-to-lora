@@ -77,6 +77,24 @@ class SourceImportTests(unittest.TestCase):
             tool.import_files(source, dest)
             self.assertTrue((dest / "skill2lora/generalization.py").is_file())
 
+    def test_release_runbook_fixture_is_imported(self):
+        # Stage 2.1/2.2/2.3 research tests and data22 require this exact skill.
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as dest_dir:
+            source, dest = Path(source_dir), Path(dest_dir)
+            fixture = source / "skills/release-runbook/SKILL.md"
+            fixture.parent.mkdir(parents=True)
+            fixture.write_text("# Release runbook\nOriginal fixture content.\n")
+            # Do not broaden imports to arbitrary files or untrusted fixture directories.
+            other = source / "skills/other/SKILL.md"
+            other.parent.mkdir(parents=True)
+            other.write_text("Not part of research inputs\n")
+            planned = [row["path"] for row in tool.plan(source, dest)]
+            self.assertEqual(planned, ["skills/release-runbook/SKILL.md"])
+            tool.import_files(source, dest)
+            self.assertEqual((dest / "skills/release-runbook/SKILL.md").read_bytes(),
+                             fixture.read_bytes())
+            self.assertFalse((dest / "skills/other/SKILL.md").exists())
+
     def test_ambiguous_duplicate_archive_entries_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             archive = Path(d) / "dupe.zip"
