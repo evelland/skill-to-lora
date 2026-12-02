@@ -597,6 +597,7 @@ Identify code and compatibility problems from the patch evidence.
             self.assertEqual(report['count'],20)
             self.assertEqual(report['machine_pass'],20)
             self.assertEqual(report['human_approved'],0)
+            qa=d.audit(screened,dims,out=root/'audit.json')
             self.assertEqual(qa['coverage_requests']['recorded'],20)
             self.assertLessEqual(
                 qa['coverage_requests']['declared_metadata_matched'],20)
@@ -605,7 +606,6 @@ Identify code and compatibility problems from the patch evidence.
                 'coverage_focus' in r and
                 isinstance(r['coverage_declared_match'],bool)
                 for r in core.rows_from(scenarios,require_response=False)))
-            qa=d.audit(screened,dims,out=root/'audit.json')
             self.assertEqual(qa['count'],20)
             self.assertEqual(qa['pair_count'],2)
             self.assertTrue((root/'audit.md').is_file())
