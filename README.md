@@ -4,7 +4,7 @@
 
 Skill-to-LoRA is a senior-design research platform for compiling a human-readable description of an agent's desired behavior into tested examples and, when justified by evidence, a smaller specialist model. The intended experience is: **describe → demonstrate → verify → specialize → evaluate → deliver**.
 
-> **Project status (development branches):** The original synthetic inbox-triage LoRA demo remains available. The Stage 3.1 research pipeline is connected to a localhost-only compiler with per-stage OpenAI/DeepSeek model selection, explicit billing consent and human approval gates. Changes are in stacked draft PRs (#5–#7), not yet merged into `main`. Hosted training, long-running bulk jobs, weight-space programming, and end-user delivery are not implemented.
+> **Project status (development branches):** The original synthetic inbox-triage LoRA demo remains available. The Stage 3.1 research pipeline is connected to a localhost-only compiler with per-stage OpenAI/DeepSeek model selection, explicit billing consent and human approval gates. Changes are in two stacked draft PRs (#5 source import; #6 local compiler, provider adapters and reliability), not yet merged into `main`. Hosted training, long-running bulk jobs, weight-space programming, and end-user delivery are not implemented.
 
 ## Explore the platform locally
 
@@ -26,7 +26,7 @@ The **plan preview** only inspects input and proposes steps; a separate explicit
 
 | Area | Purpose | Current state |
 | --- | --- | --- |
-| [`apps/web/`](apps/web/) | Browser authoring, cost gates and review UX | Local preview + experimental Stage 3.1 compiler on PR #7 |
+| [`apps/web/`](apps/web/) | Browser authoring, cost gates and review UX | Local preview + experimental Stage 3.1 compiler on PR #6 |
 | [`apps/api/`](apps/api/) | Versioned HTTP interface | Local inspect/preview endpoints |
 | [`apps/cli/`](apps/cli/) | Terminal interface | Local inspect/preview + original demo |
 | [`skill2lora/platform/`](skill2lora/platform/) | Shared preview contracts and transport | Working, tested |
@@ -82,7 +82,7 @@ Start `python -m skill2lora.platform.cli serve` after `pip install -e .` (previe
 The browser preview and tests **do not require PyTorch**: `python -m pip install -e .`.
 For local generation and training, use `python -m pip install -e ".[teacher]"` on Apple Silicon or supported Linux; on **Intel Macs** use `python -m pip install -e ".[teacher-intel]"` with Python 3.10–3.12. PyTorch stopped publishing official macOS Intel wheels after 2.2.2, so the Intel extra pins a compatible stack. CPU generation on Intel may be slow. Verify the environment with `uname -m` and `python --version`. See [generation integration](docs/GENERATION_INTEGRATION.md).
 
-## Stage 3.1 local compiler (experimental provider branch)
+## Stage 3.1 local compiler (experimental integration branch)
 
 Stage 3.1 is now wired to a **local-only, BYOK, provider-selectable** workflow with
 three human approval gates: plan, dimensions, and scenarios. Approved plan rules
