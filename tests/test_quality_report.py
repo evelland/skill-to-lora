@@ -37,13 +37,15 @@ class ReportTests(unittest.TestCase):
             row(5, passed=False, bucket="counterfactual", pair_tag="pair-a",
                 issues=["counterfactual_pair_judge_rejected_or_missing"]),
         ]
+        items[3]["counterfactual_variant"] = "A"
+        items[4]["counterfactual_variant"] = "B"
         result = summarize(items)
         self.assertEqual(result["total"], 5)
         self.assertEqual(result["verifier_pass"], 2)
         self.assertEqual(result["verifier_reject"], 3)
         self.assertEqual(result["verifier_rejections_without_critical_flag"], 3)
         self.assertEqual(result["placeholder_approval_notes"], 1)
-        self.assertEqual(result["pairs"], {"groups": 1, "complete": 1})
+        self.assertEqual(result["pairs"], {"groups": 1, "complete": 1, "malformed": 0})
         self.assertEqual(result["quality_issue_counts"][
             "counterfactual_pair_judge_rejected_or_missing"], 2)
         # One inspection task for the linked pair, not two.
@@ -55,6 +57,14 @@ class ReportTests(unittest.TestCase):
         self.assertIn("placeholder_human_signoff",
                       result["priority_queue"][0]["signals"])
         self.assertEqual(result["training_eligibility"], "not_determined")
+
+    def test_incomplete_counterfactual_pair_gets_priority(self):
+        item = row(1, bucket="counterfactual", pair_tag="only-one")
+        item["counterfactual_variant"] = "A"
+        report = summarize([item])
+        self.assertEqual(report["pairs"]["malformed"], 1)
+        self.assertIn("malformed_counterfactual_group",
+                      report["priority_queue"][0]["signals"])
 
     def test_output_is_metadata_only_without_private_prompt(self):
         items = [row(1, passed=False)]
@@ -119,6 +129,8 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(inp.read_text(), raw)
             report = json.loads(json_out.read_text())
             self.assertEqual(report["summary"]["verifier_reject"], 1)
+            self.assertEqual(len(report["input_sha256"]), 64)
+            self.assertIsNone(report["baseline_sha256"])
             self.assertIn("automated pilot diagnosis", md_out.read_text())
             with self.assertRaises(SystemExit):
                 main([str(inp), "--json-out", str(json_out)])
