@@ -24,7 +24,7 @@ from .contracts import SpecRequest
 PHASES = ("plan", "dimensions", "scenarios", "demonstrations",
           "verification", "pair_review", "screen")
 ARTIFACTS = {"plan": "plan.json", "dimensions": "dimensions.json",
-             "audit": "audit.json"}
+             "scenarios": "scenarios.jsonl", "audit": "audit.json"}
 MODEL_RE = re.compile(r"^[a-zA-Z0-9._:/-]{1,120}$")
 MAX_JOBS = 4
 
@@ -50,19 +50,29 @@ def validate_request(payload: dict) -> dict:
         raise Stage31Error("Explicit valid judge_model required")
     if teacher == judge:
         raise Stage31Error("Independent judge must use a different model")
+    analysis = payload.get("analysis_model", teacher)
+    scenario = payload.get("scenario_model", teacher)
+    for role, value in (("analysis_model", analysis), ("scenario_model", scenario)):
+        if not isinstance(value, str) or not MODEL_RE.fullmatch(value):
+            raise Stage31Error(f"Invalid {role}")
+    effort = payload.get("reasoning_effort", "low")
+    if effort not in ("low", "medium"):
+        raise Stage31Error("reasoning_effort must be low or medium")
     count = payload.get("count", 20)
     if isinstance(count, bool) or not isinstance(count, int) or not 20 <= count <= 60:
         raise Stage31Error("Stage 3.1 count must be 20–60")
-    calls = payload.get("max_api_calls", 96)
+    calls = payload.get("max_api_calls", 72)
     if isinstance(calls, bool) or not isinstance(calls, int) or not 20 <= calls <= 120:
         raise Stage31Error("max_api_calls must be between 20 and 120")
-    token_limit = payload.get("max_total_tokens", 300000)
-    if isinstance(token_limit, bool) or not isinstance(token_limit, int) or not 50000 <= token_limit <= 500000:
-        raise Stage31Error("max_total_tokens must be between 50,000 and 500,000")
-    max_output = payload.get("max_output_tokens", 6000)
+    token_limit = payload.get("max_total_tokens", 80000)
+    if isinstance(token_limit, bool) or not isinstance(token_limit, int) or not 15000 <= token_limit <= 500000:
+        raise Stage31Error("max_total_tokens must be between 15,000 and 500,000")
+    max_output = payload.get("max_output_tokens", 3000)
     if isinstance(max_output, bool) or not isinstance(max_output, int) or not 1000 <= max_output <= 6000:
         raise Stage31Error("max_output_tokens must be between 1,000 and 6,000")
     return {"teacher_model": teacher, "judge_model": judge,
+            "analysis_model": analysis, "scenario_model": scenario,
+            "reasoning_effort": effort,
             "count": count, "max_api_calls": calls,
             "max_total_tokens": token_limit, "max_output_tokens": max_output,
             "source": req.source}
@@ -187,6 +197,8 @@ class Stage31Jobs:
                         job.update(status="awaiting_plan_approval")
                     elif phase == "dimensions":
                         job.update(status="awaiting_dimensions_approval")
+                    elif phase == "scenarios":
+                        job.update(status="awaiting_scenarios_approval")
                     elif phase == "screen":
                         job.update(status="completed")
             return
@@ -209,6 +221,8 @@ class Stage31Jobs:
                 "source_sha256": job["source_sha256"],
                 "teacher_model": job["config"]["teacher_model"],
                 "judge_model": job["config"]["judge_model"],
+                "analysis_model": job["config"]["analysis_model"],
+                "scenario_model": job["config"]["scenario_model"],
                 "count": job["config"]["count"],
                 "max_api_calls": job["config"]["max_api_calls"],
                 "max_total_tokens": job["config"]["max_total_tokens"],
@@ -220,12 +234,15 @@ class Stage31Jobs:
         if name not in ARTIFACTS:
             raise Stage31Error("Unknown artifact")
         job = self._job(job_id)
-        required = {"plan": "plan", "dimensions": "dimensions", "audit": "screen"}[name]
+        required = {"plan": "plan", "dimensions": "dimensions",
+                    "scenarios": "scenarios", "audit": "screen"}[name]
         with self._lock:
             if required not in job["completed_phases"]:
                 raise Stage31Error("Artifact is not yet ready")
         path = job["root"] / ARTIFACTS[name]
-        value = json.loads(path.read_text(encoding="utf8"))
+        content = path.read_text(encoding="utf8")
+        value = ([json.loads(line) for line in content.splitlines() if line.strip()]
+                 if name == "scenarios" else json.loads(content))
         return {"job_id": job_id, "name": name, "sha256": sha256(path.read_bytes()).hexdigest(),
                 "data": value}
 
@@ -234,7 +251,7 @@ class Stage31Jobs:
             raise Stage31Error("Approval requires confirm: true")
         phase = body.get("phase")
         expected = body.get("sha256")
-        if phase not in ("plan", "dimensions") or not isinstance(expected, str):
+        if phase not in ("plan", "dimensions", "scenarios") or not isinstance(expected, str):
             raise Stage31Error("Phase and SHA-256 are required")
         required = "awaiting_" + phase + "_approval"
         job = self._job(job_id)
@@ -249,7 +266,8 @@ class Stage31Jobs:
                                         "at": datetime.now(timezone.utc).isoformat()}
             (job["root"] / "approvals.json").write_text(json.dumps(job["approvals"]), encoding="utf8")
             job.update(status="queued")
-        phases = ("dimensions",) if phase == "plan" else PHASES[2:]
+        phases = (("dimensions",) if phase == "plan" else
+                  ("scenarios",) if phase == "dimensions" else PHASES[3:])
         self._pool.submit(self._run, job_id, phases)
         return self.status(job_id)
 
