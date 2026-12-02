@@ -137,8 +137,64 @@ class Stage31Tests(unittest.TestCase):
                 self.assertEqual(
                     dim['source_quote'],
                     'Every finding MUST be grounded in a specific changed line')
-            self.assertTrue(any('D6/v2' in x for x in stored['review_warnings']))
-            self.assertTrue(any('D6/v3' in x for x in stored['review_warnings']))
+            self.assertTrue(any('D4/v2' in x for x in stored['review_warnings']))
+            self.assertTrue(any('D4/v3' in x for x in stored['review_warnings']))
+
+    def test_compiler_numbers_missing_duplicate_and_malformed_model_ids(self):
+        """A model can reuse D1/v1 or omit IDs; compiler controls all IDs."""
+        class MessyIDs(Stub):
+            def ask(self, **kwargs):
+                data = super().ask(**kwargs)
+                # This resembles the actual DeepSeek failure: repeated D1 and
+                # awkward value IDs, none of which carry semantic meaning.
+                data['dimensions'][0]['id'] = 'Dimension-one'
+                data['dimensions'][0]['values'][0].pop('id')
+                data['dimensions'][1]['id'] = 'D1'
+                data['dimensions'][1]['values'][0]['id'] = 'value-one'
+                data['dimensions'][1]['values'][1]['id'] = 'value-one'
+                data['dimensions'][2].pop('id')
+                data['dimensions'][2]['values'][0].pop('id')
+                return data
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = plan_at(tmp)
+            path = Path(tmp) / 'dimensions.json'
+            teacher = MessyIDs()
+            result = d.dimensions(SKILL, plan, path, teacher)
+            self.assertEqual(teacher.n, 1)
+            self.assertEqual(result['dimensions'], 3)
+            self.assertFalse(list(Path(tmp).glob('dimensions.rejected*')))
+            loaded, loaded_plan = d._load_dimensions(path, SKILL, plan)
+            self.assertEqual([x['id'] for x in loaded['dimensions']],
+                             ['D1', 'D2', 'D3'])
+            for dimension in loaded['dimensions']:
+                self.assertEqual(
+                    [v['id'] for v in dimension['values']],
+                    ['v1', 'v2'])
+            # Downstream scenario assignment validation accepts these IDs.
+            self.assertEqual(
+                d.check_assignments([{'dimension_id':'D2', 'value_id':'v2'}], loaded),
+                {'D2':'v2'})
+
+    def test_duplicate_semantics_are_warning_not_identifier_collision(self):
+        data = {'dimensions': [
+            {'name':'Review area', 'description':'Coverage area',
+             'rule_ids':['R1'], 'values':[
+                 {'description':'major'}, {'description':'major'}]},
+            {'name':' review  area ', 'description':'Another explanation',
+             'rule_ids':['R2'], 'values':[
+                 {'description':'critical'}, {'description':'minor'}]},
+        ], 'universal_requirements':[], 'coverage_risks':[]}
+        plan = {'rules': [
+            {'id':'R1','source_quote':'first'},
+            {'id':'R2','source_quote':'second'}]}
+        d.assign_dimension_ids(data)
+        d.ground_dimension_quotes(data, plan)
+        d.validate_dimensions(data, 'first second', plan)
+        warnings = d.dimension_warnings(data)
+        self.assertTrue(any('share a name' in w for w in warnings))
+        self.assertTrue(any('repeated value label' in w for w in warnings))
+        self.assertEqual(data['dimensions'][1]['id'], 'D2')
 
     def test_wrong_rule_references_fail_once_without_auto_retry(self):
         class Wrong(Stub):
@@ -161,6 +217,8 @@ class Stage31Tests(unittest.TestCase):
         from skill2lora.stage31_teacher import DIMENSIONS_SCHEMA
         dim_schema = DIMENSIONS_SCHEMA['properties']['dimensions']['items']
         self.assertNotIn('source_quote', dim_schema['properties'])
+        self.assertNotIn('id', dim_schema['properties'])
+        self.assertNotIn('id', dim_schema['properties']['values']['items']['properties'])
         self.assertIn('rule_ids', dim_schema['properties'])
 
     def test_quota_and_dimension_assignments(self):

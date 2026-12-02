@@ -2,10 +2,12 @@
 from __future__ import annotations
 from .stage3_teacher import strict_object, string_schema, list_of
 
-VALUE = strict_object({'id': string_schema(), 'description': string_schema()})
+# IDs are compiler-owned position labels, not meaningful model decisions.
+# Asking a teacher to emit IDs makes schema-valid answers fail unnecessary
+# regex/uniqueness checks; assign them after generation instead.
+VALUE = strict_object({'description': string_schema()})
 DIMENSION = strict_object({
-    'id': string_schema(), 'name': string_schema(),
-    'description': string_schema(),
+    'name': string_schema(), 'description': string_schema(),
     'rule_ids': list_of(string_schema()), 'values': list_of(VALUE),
 })
 DIMENSIONS_SCHEMA = strict_object({'dimensions': list_of(DIMENSION),

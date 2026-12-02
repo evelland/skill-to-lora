@@ -96,6 +96,29 @@ def validate_dimensions(data, skill_text, plan):
     return data
 
 
+def assign_dimension_ids(data):
+    """Assign stable positional IDs before grounding or validation.
+
+    Model-generated IDs, if present in legacy results, are discarded. IDs
+    have no semantic meaning until scenarios have been generated. This
+    function is only called on an unapproved dimensions proposal or an edit
+    at the dimensions review gate, never on already-approved artifacts.
+    """
+    if not isinstance(data, dict) or not isinstance(data.get('dimensions'), list):
+        raise ValueError('Dimensions must be a JSON object with a dimensions array')
+    for i, dimension in enumerate(data['dimensions'], 1):
+        if not isinstance(dimension, dict):
+            raise ValueError('Each dimension must be an object')
+        dimension['id'] = f'D{i}'
+        values = dimension.get('values')
+        if isinstance(values, list):
+            for j, value in enumerate(values, 1):
+                if not isinstance(value, dict):
+                    raise ValueError(f'D{i} values must be objects')
+                value['id'] = f'v{j}'
+    return data
+
+
 def ground_dimension_quotes(data, plan):
     """Attach verbatim provenance from approved rules, never generated text."""
     if not isinstance(data, dict) or not isinstance(data.get('dimensions'), list):
@@ -130,6 +153,18 @@ def dimension_warnings(data):
             if set(left['rule_ids']) & set(right['rule_ids']):
                 warnings.append(
                     f"{left['id']} and {right['id']} share rules; check dimensions are distinct")
+            if normalize(left['name']) == normalize(right['name']):
+                warnings.append(
+                    f"{left['id']} and {right['id']} share a name; check for duplicate dimensions")
+    for dim in dims:
+        seen = set()
+        for value in dim['values']:
+            label = normalize(value['description'])
+            if label in seen:
+                warnings.append(
+                    f"{dim['id']}: repeated value label {value['description']!r}; "
+                    "check for duplicate values")
+            seen.add(label)
     return warnings
 
 
@@ -146,6 +181,7 @@ def dimensions(skill, plan_path, out, teacher):
         'duplicating universal formatting or read-only requirements. '
         'Supply concise dimension and value descriptions; short category labels such as '
         '"major", "minor", "yes" and "no" are allowed. '
+        'Do not assign dimension or value IDs; the compiler numbers them in order. '
         'For every dimension provide rule_ids drawn exactly from the approved rules. '
         'Do NOT generate source_quote: the compiler adds the verbatim source evidence '
         'from approved plan rules after your response. '
@@ -160,8 +196,9 @@ def dimensions(skill, plan_path, out, teacher):
         schema=DIMENSIONS_SCHEMA, schema_name='skill_behavior_dimensions')
     if not isinstance(result, dict):
         raise ValueError('Dimensions extraction did not return a JSON object')
-    ground_dimension_quotes(result, plan)
     try:
+        assign_dimension_ids(result)
+        ground_dimension_quotes(result, plan)
         validate_dimensions(result, txt, plan)
     except (TypeError, KeyError, ValueError) as exc:
         # Keep unverified candidate for debugging, not an automatic repair loop.

@@ -377,6 +377,7 @@ class Stage31Jobs:
             edited = {key: candidate.get(key) for key in
                       ("dimensions", "universal_requirements", "coverage_risks")}
             try:
+                stage31_data.assign_dimension_ids(edited)
                 stage31_data.ground_dimension_quotes(edited, plan)
                 stage31_data.validate_dimensions(
                     edited, stage3_data.read_skill(root / "SKILL.md"), plan)
