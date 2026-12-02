@@ -171,6 +171,18 @@ def summarize(rows: list[dict], *, max_queue: int = 12) -> dict:
             pairs[tag].append(row)
         triage.append(_row_triage(row))
 
+    # Detect incomplete or malformed paired exports even when their individual
+    # model checks report a pass. This diagnostic never changes the source rows.
+    malformed_tags = {tag for tag, members in pairs.items()
+                      if (len(members) != 2 or
+                          {r.get("counterfactual_variant") for r in members}
+                          != {"A", "B"})}
+    for item in triage:
+        if item["pair_tag"] in malformed_tags:
+            item["priority"] = max(item["priority"], 95)
+            item["signals"].append("malformed_counterfactual_group")
+            item["signals"] = sorted(set(item["signals"]))
+
     # Consolidate each counterfactual pair into one inspection action; do not
     # mistake two linked candidates for two independent semantic problems.
     grouped = {}
@@ -208,7 +220,8 @@ def summarize(rows: list[dict], *, max_queue: int = 12) -> dict:
         "quality_warning_counts": dict(sorted(warnings.items())),
         "frequent_cited_rule_ids": dict(sorted(flagged_rules.items(),
                                               key=lambda x: (-x[1], x[0]))),
-        "pairs": {"groups": len(pairs), "complete": complete_pairs},
+        "pairs": {"groups": len(pairs), "complete": complete_pairs,
+                  "malformed": len(malformed_tags)},
         "approval_marked_in_export": approval_marked,
         "placeholder_approval_notes": placeholder_approvals,
         "training_eligibility": "not_determined",
@@ -326,7 +339,13 @@ def main(argv: list[str] | None = None) -> int:
     current = load_rows(args.review)
     summary = summarize(current, max_queue=args.max_queue)
     comparison = compare_rows(load_rows(args.baseline), current) if args.baseline else None
-    report = {"summary": summary, "comparison": comparison}
+    report = {
+        "summary": summary,
+        "comparison": comparison,
+        "input_sha256": hashlib.sha256(args.review.read_bytes()).hexdigest(),
+        "baseline_sha256": (hashlib.sha256(args.baseline.read_bytes()).hexdigest()
+                            if args.baseline else None),
+    }
     if args.json_out:
         if args.json_out.exists():
             parser.error("Refusing to overwrite an existing JSON report")
