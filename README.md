@@ -6,6 +6,19 @@ Skill-to-LoRA is a senior-design research platform for compiling a human-readabl
 
 > **Project status (experimental):** The original synthetic inbox-triage LoRA demo and localhost-only Stage 3.1 compiler are in `main`. Stage 3.1 offers OpenAI/DeepSeek model selection, explicit billing consent, durable local recovery and three human approval gates. The public Vercel site remains a **static preview**, not a hosted model worker. Model-generated demonstrations are unverified candidates; training usefulness and held-out generalization are not yet established. Quality calibration continues in draft PR #8.
 
+## Resume development / new-chat handoff
+
+**Start here:** [Session Handoff — current checkpoint, exact next action, and
+context for a new chat](docs/SESSION_HANDOFF.md). The detailed acceptance gates
+and long-term development plan are in
+[Research Checkpoint](docs/RESEARCH_CHECKPOINT.md).
+
+**As of December 2, 2026:** the user confirmed the offline tests pass locally
+on the working branch; [draft PR #8](https://github.com/evelland/skill-to-lora/pull/8)
+is in a **feature freeze** pending the bounded, cost-controlled Gate B compiler
+pilot. Treat the current branch and live PR status as authoritative; do not
+assume these changes are merged or that model-generated labels are ground truth.
+
 ## Explore the platform locally
 
 Python 3.11+ required for the preview; it uses only the standard library. No GPU, API account, or dependency installation is necessary.
