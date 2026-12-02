@@ -137,6 +137,32 @@ class CostAndReplayTests(unittest.TestCase):
             self.assertEqual(inspect_replay(experiment)["usage"]["calls"],0)
             self.assertFalse(inspect_replay(experiment)["completed_phases"])
 
+    def test_small_diagnostic_subset_saves_calls_and_preserves_pairs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source=completed_source(tmp)
+            before=_sha(source/"scenarios.jsonl")
+            out=Path(tmp)/"subset"
+            info=prepare_replay(source,out,mode="verifier_only",
+                judge_provider="openai",judge_model="new-judge",sample_size=6)
+            self.assertEqual(info["scenario_count"],6)
+            self.assertEqual(info["pair_count"],1)
+            self.assertEqual(info["forecast"]["projected_paid_calls"],7)
+            sample=core.rows_from(out/"scenarios.jsonl",require_response=False)
+            self.assertEqual(len(sample),6)
+            self.assertEqual(sum(r["bucket"]=="counterfactual" for r in sample),2)
+            demos=core.rows_from(out/"demonstrations.jsonl")
+            self.assertEqual([r["id"] for r in demos],[r["id"] for r in sample])
+            manifest=json.loads((out/"replay_manifest.json").read_text())
+            self.assertEqual(manifest["selection"]["kind"],
+                             "diagnostic_subset_not_holdout")
+            self.assertEqual(manifest["selection"]["original_count"],20)
+            self.assertEqual(len(manifest["selection"]["selected_ids"]),6)
+            self.assertEqual(_sha(source/"scenarios.jsonl"),before)
+            self.assertEqual(inspect_replay(out)["next_phase"],"verification")
+            with self.assertRaisesRegex(ValueError,"4 through"):
+                prepare_replay(source,Path(tmp)/"too-small",mode="verifier_only",
+                    judge_provider="openai",judge_model="new-judge",sample_size=2)
+
     def test_full_mode_makes_new_teacher_and_verifier_work(self):
         with tempfile.TemporaryDirectory() as tmp:
             source=completed_source(tmp)
