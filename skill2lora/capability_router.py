@@ -223,6 +223,8 @@ def propose(skill: str | Path, plan_path: str | Path,
     automatic retries, tools, or approval transitions are implemented here.
     """
     plan = stage3_data.load_plan(plan_path, skill)
+    if Path(out).exists():
+        raise FileExistsError(f"Capability artifact already exists: {out}")
     instructions = (
         "Classify required supervision and dependencies for EACH approved "
         "agent-skill rule. Do not infer that the runtime has a tool, a trusted "
