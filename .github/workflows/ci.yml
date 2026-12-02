@@ -16,6 +16,7 @@ jobs:
       - run: python -m skill2lora.stage3 --help
       - run: python -m skill2lora.stage31 --help
       - run: python -m skill2lora.quality_report --help
+      - run: python -m skill2lora.learning_blueprint --help
       - run: python -m skill2lora.platform.stage31_intake --help
       - run: node --check apps/web/app.js
       - run: python -m unittest discover -s tests -v
