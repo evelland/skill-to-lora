@@ -690,6 +690,35 @@ class HttpTests(unittest.TestCase):
         self.assertTrue(returned["data"]["human_edited"])
         self.assertEqual(returned["name"], "dimensions")
 
+    def test_http_resume_is_local_and_requires_new_billing_consent(self):
+        _, created = self.post("/v1/stage31-jobs", REQUEST)
+        jid = created["job_id"]
+        wait_for(self.manager, jid, "awaiting_plan_approval")
+        state = self.get(f"/v1/stage31-jobs/{jid}")[1]
+        plan = self.manager.artifact(jid, "plan")
+        # Simulate losing in-memory credentials across a server restart.
+        self.manager._credentials.pop(jid, None)
+        with self.assertRaises(HTTPError) as rejected:
+            self.post(f"/v1/stage31-jobs/{jid}/resume", {
+                "source_sha256":state["source_sha256"]})
+        self.assertEqual(rejected.exception.code, 400)
+        with self.assertRaises(HTTPError) as cross_origin:
+            self.post(f"/v1/stage31-jobs/{jid}/resume", {
+                "acknowledge_api_billing":True,
+                "source_sha256":state["source_sha256"]},
+                headers={"Origin":"https://example.invalid"})
+        self.assertEqual(cross_origin.exception.code, 403)
+        before = self.manager.status(jid)["usage"]["calls"]
+        status, restored = self.post(f"/v1/stage31-jobs/{jid}/resume", {
+            "acknowledge_api_billing":True,
+            "source_sha256":state["source_sha256"]})
+        self.assertEqual(status, 202)
+        self.assertEqual(restored["status"], "awaiting_plan_approval")
+        self.assertEqual(restored["usage"]["calls"], before)
+        self.post(f"/v1/stage31-jobs/{jid}/approve", {
+            "phase":"plan", "sha256":plan["sha256"], "confirm":True})
+        wait_for(self.manager, jid, "awaiting_dimensions_approval")
+
     def test_browser_approval_routes_and_origin_protection(self):
         with self.assertRaises(HTTPError) as bad:
             self.post("/v1/stage31-jobs", REQUEST,
