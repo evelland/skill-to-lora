@@ -98,6 +98,7 @@ class Stage31Jobs:
                 "source_sha256": sha256((root / "SKILL.md").read_bytes()).hexdigest(),
                 "config": request, "temp": temp, "root": root,
                 "error": None, "approvals": {}, "rows": None,
+                "cancel_requested": False, "process": None,
             }
         self._pool.submit(self._run, job_id, ("plan",))
         return self.status(job_id)
@@ -117,19 +118,30 @@ class Stage31Jobs:
             return
         log = root / (phase + ".log")
         with log.open("w+", encoding="utf8") as output:
-            try:
-                result = subprocess.run(
+            with self._lock:
+                if job["cancel_requested"]:
+                    return
+                process = subprocess.Popen(
                     [sys.executable, "-m", "skill2lora.platform.stage31_worker", str(root), phase],
                     stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                    timeout=1800, check=False,
                 )
+                job["process"] = process
+            try:
+                code = process.wait(timeout=1800)
             except subprocess.TimeoutExpired as exc:
+                process.kill()
+                process.wait()
                 raise RuntimeError(f"Stage {phase} exceeded its 30-minute limit") from exc
-        if result.returncode:
-            if result.returncode < 0:
-                raise RuntimeError(f"Stage {phase} worker terminated by signal {-result.returncode}")
+            finally:
+                with self._lock:
+                    job["process"] = None
+        if job["cancel_requested"]:
+            return
+        if code:
+            if code < 0:
+                raise RuntimeError(f"Stage {phase} worker terminated by signal {-code}")
             tail = log.read_text(encoding="utf8", errors="replace")[-450:]
-            raise RuntimeError(f"Stage {phase} worker exited {result.returncode}: {tail}")
+            raise RuntimeError(f"Stage {phase} worker exited {code}: {tail}")
 
     def _validate_outputs(self, job: dict, phase: str):
         from skill2lora import stage3_data, stage31_data
@@ -159,10 +171,17 @@ class Stage31Jobs:
             for phase in phases:
                 with self._lock:
                     job = self._jobs[job_id]
+                    if job["cancel_requested"]:
+                        return
                     job.update(status="running", phase=phase)
                 self._execute(job, phase)
+                with self._lock:
+                    if job["cancel_requested"]:
+                        return
                 self._validate_outputs(job, phase)
                 with self._lock:
+                    if job["cancel_requested"]:
+                        return
                     job["completed_phases"].append(phase)
                     if phase == "plan":
                         job.update(status="awaiting_plan_approval")
@@ -173,7 +192,9 @@ class Stage31Jobs:
             return
         except Exception as exc:
             with self._lock:
-                self._jobs[job_id].update(status="failed", error=str(exc)[-550:])
+                job = self._jobs[job_id]
+                if not job["cancel_requested"]:
+                    job.update(status="failed", error=str(exc)[-550:])
 
     def status(self, job_id: str) -> dict:
         job = self._job(job_id)
@@ -230,6 +251,18 @@ class Stage31Jobs:
             job.update(status="queued")
         phases = ("dimensions",) if phase == "plan" else PHASES[2:]
         self._pool.submit(self._run, job_id, phases)
+        return self.status(job_id)
+
+    def cancel(self, job_id: str) -> dict:
+        job = self._job(job_id)
+        with self._lock:
+            if job["status"] in ("completed", "failed", "cancelled"):
+                raise Stage31Error("Job has already ended")
+            job["cancel_requested"] = True
+            job["status"] = "cancelled"
+            child = job.get("process")
+            if child is not None and child.poll() is None:
+                child.terminate()
         return self.status(job_id)
 
     def candidates(self, job_id: str) -> dict:

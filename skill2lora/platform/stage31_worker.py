@@ -15,6 +15,13 @@ from skill2lora.stage3_teacher import OpenAITeacher
 
 PHASES = ("plan", "dimensions", "scenarios", "demonstrations",
           "verification", "pair_review", "screen")
+# Bound response and reasoning token usage by task. Limits must accommodate
+# structured JSON; failures remain visible rather than silently retried.
+PHASE_OUTPUT_CAPS = {
+    "plan": 3500, "dimensions": 3500, "scenarios": 3500,
+    "demonstrations": 1800, "verification": 1200,
+    "pair_review": 1400,
+}
 
 
 class BudgetedTeacher:
@@ -23,18 +30,23 @@ class BudgetedTeacher:
     Not a guaranteed monetary cap: unknown input sizes, retries inside the
     transport, and provider accounting can make actual charges differ.
     """
-    def __init__(self, model: str, config: dict, ledger: Path, transport_factory=OpenAITeacher):
+    def __init__(self, model: str, config: dict, ledger: Path, transport_factory=OpenAITeacher,
+                 *, phase="plan"):
         self.model = model
         self._ledger = ledger
         self._config = config
-        self._teacher = transport_factory(model, max_output_tokens=config["max_output_tokens"])
+        self._phase = phase
+        cap = min(config["max_output_tokens"], PHASE_OUTPUT_CAPS.get(phase, 3000))
+        self._output_cap = cap
+        self._teacher = transport_factory(
+            model, effort=config.get("reasoning_effort", "low"), max_output_tokens=cap)
         self.last_usage: dict = {}
 
     def ask(self, **kwargs) -> dict:
         counts = json.loads(self._ledger.read_text(encoding="utf8"))
         if counts["calls"] >= self._config["max_api_calls"]:
             raise RuntimeError("Stage 3.1 model-call limit reached. No further request sent.")
-        if counts["reported_tokens"] + self._config["max_output_tokens"] > self._config["max_total_tokens"]:
+        if counts["reported_tokens"] + self._output_cap > self._config["max_total_tokens"]:
             raise RuntimeError("Stage 3.1 reported-token allowance exhausted. No further request sent.")
         # Reserve one call before submitting, so failed requests aren't free retries.
         counts["calls"] += 1
@@ -48,6 +60,11 @@ class BudgetedTeacher:
         if not isinstance(reported, int) or reported < 0:
             raise RuntimeError("Invalid token usage reported by teacher")
         counts["reported_tokens"] += reported
+        by_model = counts.setdefault("by_model", {})
+        totals = by_model.setdefault(self.model, {"calls": 0, "input_tokens": 0, "output_tokens": 0})
+        totals["calls"] += 1
+        totals["input_tokens"] += usage.get("input_tokens", 0) or 0
+        totals["output_tokens"] += usage.get("output_tokens", 0) or 0
         self._ledger.write_text(json.dumps(counts), encoding="utf8")
         if counts["reported_tokens"] > self._config["max_total_tokens"]:
             raise RuntimeError("Stage 3.1 token allowance exceeded by the completed request")
@@ -68,14 +85,14 @@ def run_phase(root: Path, phase: str, teacher_factory=BudgetedTeacher) -> dict:
     checked = root / "checked.jsonl"
     pairs = root / "pairs_checked.jsonl"
     screened = root / "screened.jsonl"
-    teacher = lambda model: teacher_factory(model, config, ledger)
+    teacher = lambda model: teacher_factory(model, config, ledger, phase=phase)
     if phase == "plan":
-        return stage3_data.analyze(skill, plan, teacher(config["teacher_model"]))
+        return stage3_data.analyze(skill, plan, teacher(config["analysis_model"]))
     if phase == "dimensions":
-        return stage31_data.dimensions(skill, plan, dims, teacher(config["teacher_model"]))
+        return stage31_data.dimensions(skill, plan, dims, teacher(config["analysis_model"]))
     if phase == "scenarios":
         return stage31_data.propose(skill, plan, dims, scenarios,
-                                    teacher(config["teacher_model"]),
+                                    teacher(config["scenario_model"]),
                                     count=config["count"], per_batch=4, resume=True)
     if phase == "demonstrations":
         return stage3_data.demonstrate(skill, plan, scenarios, demos,

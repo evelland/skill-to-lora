@@ -8,6 +8,7 @@ from hashlib import sha256
 from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import threading
 import time
@@ -67,6 +68,11 @@ def fake_stage(root: Path, phase: str):
             "dimensions": dims, "coverage_risks": [],
             "universal_requirements": ["R1"],
         }), encoding="utf8")
+    elif phase == "scenarios":
+        (root / "scenarios.jsonl").write_text("".join(
+            json.dumps({"id": f"candidate-{i}",
+                        "prompt": f"Review a release scenario with evidence {i}",
+                        "bucket": "normal"}) + "\n" for i in range(20)), encoding="utf8")
     elif phase == "screen":
         dims_hash = sha256((root / "dimensions.json").read_bytes()).hexdigest()
         rows = []
@@ -115,8 +121,10 @@ class BudgetTests(unittest.TestCase):
 
     def test_model_call_ledger_blocks_extra_calls(self):
         class FakeRemote:
-            def __init__(self, model, max_output_tokens):
+            def __init__(self, model, effort, max_output_tokens):
                 self.model = model
+                self.effort = effort
+                self.max_output_tokens = max_output_tokens
                 self.last_usage = {"input_tokens": 40, "output_tokens": 30}
             def ask(self, **kwargs):
                 return {"ok": True}
@@ -130,8 +138,42 @@ class BudgetTests(unittest.TestCase):
             worker.ask(instructions="x", user="y")
             with self.assertRaisesRegex(RuntimeError, "call limit"):
                 worker.ask(instructions="x", user="y")
-            self.assertEqual(json.loads(path.read_text()),
-                             {"calls": 2, "reported_tokens": 140})
+            self.assertEqual(json.loads(path.read_text()), {
+                "calls": 2, "reported_tokens": 140,
+                "by_model": {"test-teacher": {
+                    "calls": 2, "input_tokens": 80, "output_tokens": 60}}
+            })
+            self.assertEqual(worker._teacher.effort, "low")
+            self.assertEqual(worker._teacher.max_output_tokens, 3500)
+
+    def test_phase_models_are_distinct(self):
+        used = []
+        def factory(model, config, ledger, *, phase):
+            used.append((phase, model))
+            return SimpleNamespace(model=model)
+        conf = {**validate_request(REQUEST),
+                "analysis_model": "strong-analysis",
+                "scenario_model": "cheap-scenarios",
+                "teacher_model": "cheap-demonstrations",
+                "judge_model": "separate-judge"}
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "config.json").write_text(json.dumps(conf))
+            for phase, patch_target in [
+                ("plan", "skill2lora.platform.stage31_worker.stage3_data.analyze"),
+                ("dimensions", "skill2lora.platform.stage31_worker.stage31_data.dimensions"),
+                ("scenarios", "skill2lora.platform.stage31_worker.stage31_data.propose"),
+                ("demonstrations", "skill2lora.platform.stage31_worker.stage3_data.demonstrate"),
+                ("verification", "skill2lora.platform.stage31_worker.stage3_data.verify"),
+                ("pair_review", "skill2lora.platform.stage31_worker.stage31_data.verify_pairs")
+            ]:
+                with patch(patch_target, return_value={}):
+                    run_phase(root, phase, teacher_factory=factory)
+        self.assertEqual(used, [
+            ("plan", "strong-analysis"), ("dimensions", "strong-analysis"),
+            ("scenarios", "cheap-scenarios"), ("demonstrations", "cheap-demonstrations"),
+            ("verification", "separate-judge"), ("pair_review", "separate-judge")
+        ])
 
     def test_worker_rejects_unknown_phase(self):
         with self.assertRaisesRegex(ValueError, "Unsupported"):
@@ -164,6 +206,12 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(len(dimension["data"]["dimensions"]), 2)
         self.manager.approve(jid, {"phase": "dimensions", "sha256": dimension["sha256"],
                                    "confirm": True})
+        wait_for(self.manager, jid, "awaiting_scenarios_approval")
+        self.assertNotIn("demonstrations", self.manager.status(jid)["completed_phases"])
+        scenarios = self.manager.artifact(jid, "scenarios")
+        self.assertEqual(len(scenarios["data"]), 20)
+        self.manager.approve(jid, {"phase": "scenarios", "sha256": scenarios["sha256"],
+                                   "confirm": True})
         end = wait_for(self.manager, jid, "completed")
         self.assertEqual(end["completed_phases"], list(("plan", "dimensions",
             "scenarios", "demonstrations", "verification", "pair_review", "screen")))
@@ -173,6 +221,31 @@ class StateMachineTests(unittest.TestCase):
         self.assertFalse(rows[1]["verifier"]["passed"])
         self.assertFalse(any(row["human_review"]["approved"] for row in rows))
         self.assertEqual(self.manager.artifact(jid, "audit")["data"]["count"], 20)
+
+    def test_cancel_blocks_following_phases(self):
+        started = threading.Event()
+        release = threading.Event()
+        def slow_runner(root, phase):
+            if phase == "dimensions":
+                started.set()
+                release.wait(3)
+            else:
+                fake_stage(root, phase)
+        alt = Stage31Jobs(runner=slow_runner)
+        self.addCleanup(release.set)
+        self.addCleanup(alt.shutdown)
+        jid = alt.submit(REQUEST)["job_id"]
+        wait_for(alt, jid, "awaiting_plan_approval")
+        plan = alt.artifact(jid, "plan")
+        alt.approve(jid, {"phase": "plan", "sha256": plan["sha256"], "confirm": True})
+        self.assertTrue(started.wait(2))
+        self.assertEqual(alt.cancel(jid)["status"], "cancelled")
+        release.set()
+        self.assertEqual(alt.status(jid)["status"], "cancelled")
+        with self.assertRaises(Stage31Error):
+            alt.candidates(jid)
+        with self.assertRaises(Stage31Error):
+            alt.approve(jid, {"phase": "plan", "sha256": plan["sha256"], "confirm": True})
 
     def test_missing_key_denies_billed_submission(self):
         with patch.dict("os.environ", {}, clear=True):
@@ -245,6 +318,11 @@ class HttpTests(unittest.TestCase):
         _, dimension = self.get(f"/v1/stage31-jobs/{jid}/artifacts/dimensions")
         self.post(f"/v1/stage31-jobs/{jid}/approve", {
             "phase": "dimensions", "sha256": dimension["sha256"], "confirm": True})
+        wait_for(self.manager, jid, "awaiting_scenarios_approval")
+        _, scenarios = self.get(f"/v1/stage31-jobs/{jid}/artifacts/scenarios")
+        self.assertEqual(len(scenarios["data"]), 20)
+        self.post(f"/v1/stage31-jobs/{jid}/approve", {
+            "phase": "scenarios", "sha256": scenarios["sha256"], "confirm": True})
         wait_for(self.manager, jid, "completed")
         code, rows = self.get(f"/v1/stage31-jobs/{jid}/candidates")
         self.assertEqual(code, 200)

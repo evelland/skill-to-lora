@@ -291,14 +291,18 @@
     $('start-stage31').disabled = !current.workerReady || current.kind !== 'skill' ||
       $('source-editor').value.trim().length < 100 || !$('stage31-consent').checked ||
       !String($('stage31-teacher').value).trim() || !String($('stage31-judge').value).trim() ||
+      !String($('stage31-analysis').value).trim() || !String($('stage31-scenario').value).trim() ||
       !!current.stage31.id;
   }
   $('stage31-consent').addEventListener('change', updateStage31Button);
   $('stage31-teacher').addEventListener('input', updateStage31Button);
   $('stage31-judge').addEventListener('input', updateStage31Button);
+  $('stage31-analysis').addEventListener('input', updateStage31Button);
+  $('stage31-scenario').addEventListener('input', updateStage31Button);
   function stage31SetJob(id) {
     current.stage31.id = id;
     $('stage31-jobid').value = id;
+    $('stage31-cancel').disabled = !id;
     updateStage31Button();
   }
   async function stage31Observe() {
@@ -314,12 +318,16 @@
           ' · ' + job.phase + ' · ' + job.status +
           ' · calls: ' + (usage.calls ?? '?') + '/' + job.max_api_calls +
           ' · reported tokens: ' + (usage.reported_tokens ?? '?') + '/' + job.max_total_tokens);
-        if (job.status === 'failed') {
-          throw new Error(job.error || 'Stage 3.1 job failed');
+        if (job.status === 'failed' || job.status === 'cancelled') {
+          $('stage31-cancel').disabled = true;
+          throw new Error(job.status === 'cancelled' ? 'Job cancelled; no further phases will start.' :
+            (job.error || 'Stage 3.1 job failed'));
         }
         if (job.status === 'awaiting_plan_approval' ||
-            job.status === 'awaiting_dimensions_approval') {
-          const name = job.status === 'awaiting_plan_approval' ? 'plan' : 'dimensions';
+            job.status === 'awaiting_dimensions_approval' ||
+            job.status === 'awaiting_scenarios_approval') {
+          const name = job.status === 'awaiting_plan_approval' ? 'plan' :
+            job.status === 'awaiting_dimensions_approval' ? 'dimensions' : 'scenarios';
           const artifact = await readJson(await fetch('/v1/stage31-jobs/' + currentJob.id +
             '/artifacts/' + name, {cache:'no-store'}));
           currentJob.artifact = artifact;
@@ -331,6 +339,7 @@
           return;
         }
         if (job.status === 'completed') {
+          $('stage31-cancel').disabled = true;
           $('stage31-review').hidden = true;
           const screened = await readJson(await fetch('/v1/stage31-jobs/' +
             currentJob.id + '/candidates', {cache:'no-store'}));
@@ -361,8 +370,11 @@
     try {
       const body = {
         source: $('source-editor').value, kind: current.kind,
+        analysis_model: $('stage31-analysis').value.trim(),
+        scenario_model: $('stage31-scenario').value.trim(),
         teacher_model: $('stage31-teacher').value.trim(),
         judge_model: $('stage31-judge').value.trim(),
+        reasoning_effort: $('stage31-effort').value,
         count: Number($('stage31-count').value),
         max_api_calls: Number($('stage31-calls').value),
         max_total_tokens: Number($('stage31-tokens').value),
@@ -394,6 +406,23 @@
     } catch (error) {
       $('stage31-approve').disabled = false;
       setError('input-error', error.message);
+    }
+  });
+  $('stage31-cancel').addEventListener('click', async () => {
+    const id = current.stage31.id;
+    if (!id) return;
+    $('stage31-cancel').disabled = true;
+    try {
+      await readJson(await fetch('/v1/stage31-jobs/' + id + '/cancel', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'
+      }));
+      $('stage31-review').hidden = true;
+      stage31Status('Job cancelled. Already-sent API requests may still be billed.');
+      current.stage31.id = null;
+      updateStage31Button();
+    } catch (error) {
+      stage31Status(error.message);
+      $('stage31-cancel').disabled = false;
     }
   });
   $('stage31-reconnect').addEventListener('click', () => {
