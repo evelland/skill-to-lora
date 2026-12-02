@@ -99,10 +99,13 @@ be treated as approved datasets.
 1. Keep the original pilot `review.jsonl`, source/plan/dimension digests,
    original teacher/judge identifiers and outputs **outside the public Git
    repository**. The baseline is read-only and must not be modified.
-2. Human-adjudicate **all nine rejected cases and representative passed
-   cases** using the original SKILL.md and actual supplied evidence. Label:
-   material failure, minor omission, insufficient evidence for adjudication,
-   or correct pass; record concrete reasons and applicable source rules.
+2. Start with the **automated failure report**, not manual comments. Group
+   recurring verifier complaints, counterfactual misses and deterministic
+   validation errors. If the report cannot distinguish a real error from
+   verifier overreach, spot-check only a few representative disputed cases
+   using coarse labels (material error / minor omission / uncertain / acceptable).
+   Detailed notes are optional for diagnosis and required only when releasing
+   individual training labels.
 3. Before any new paid model evaluation, run all offline tests and replay
    synthetic fixtures that cover contradictory judge flags, optional test
    omissions, material false passes and ignored counterfactual facts.
@@ -110,10 +113,12 @@ be treated as approved datasets.
    versioned run** on the same diagnostic prompts (not an in-place overwrite or
    resume of earlier judge artifacts). Capture provider/model/revision, prompt
    and schema hashes, outputs, API calls and reported tokens.
-5. Compare original vs revised labels **against human-adjudicated cases**:
-   material-error recall, mistaken rejection of acceptable responses, minor
-   omission detection, and counterfactual sensitivity. Report per-bucket
-   outcomes and cost rather than only an overall model pass percentage.
+5. Compare original vs revised machine signals for the **same tasks**,
+   and isolate same-answer judge-only changes from new demonstration answers.
+   Use any small set of independently adjudicated cases to estimate material
+   error recall and false rejection, but label these estimates as preliminary
+   and sample-limited. Report category-level changes and costs instead of
+   claiming that a higher machine pass rate is accuracy.
 6. Build fresh unseen task families for any final specialist evaluation. Do
    **not** use this diagnostic set both to optimize and to prove transfer.
    Human-approved dataset construction, source-group isolation and baseline
