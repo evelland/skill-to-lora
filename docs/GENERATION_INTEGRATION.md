@@ -21,7 +21,7 @@ python -m skill2lora.platform.cli serve
 
 Check `uname -m` before installing model extras. On Intel macOS, official PyTorch x86_64 wheels stop at 2.2.2, so the `teacher-intel` extra pins that version, NumPy 1.x, and a compatible Transformers/PEFT/Accelerate set. An Intel Mac runs generation on CPU and may be slow. 
 
-Open `http://127.0.0.1:8000/#define`. In `skill`, import `skills/inbox-triage/SKILL.md` and `examples/inbox-triage-prompts.jsonl`, select a local/Hugging Face model and device, then click `generate`. The first run may download model weights. A single in-memory worker generates responses, and the page polls until the job is complete. On completion, candidate rows automatically open in `data/`; you can download `unverified.jsonl` from the skill tab. Generated outputs are **not train-ready** and cannot be marked approved without independent verification.
+Open `http://127.0.0.1:8000/#define`. In `skill`, import `skills/inbox-triage/SKILL.md` and `examples/inbox-triage-prompts.jsonl`, select a local/Hugging Face model and device, then click `generate`. The first run may download model weights. A single local job scheduler launches the model in an isolated child process, and the page polls until completion. On completion, candidate rows automatically open in `data/`; you can download `unverified.jsonl` from the skill tab. Generated outputs are **not train-ready** and cannot be marked approved without independent verification.
 
 You can also import a locally produced Stage 3.1 `checked.jsonl` / `screened.jsonl` directly into `data/` for review; those records carry their original verifier results. Stage 3.1's code is not yet in the repository and **is not invoked** by this bridge. The sample prompts demonstrate wiring; they are not an independent evaluation set.
 
@@ -35,14 +35,14 @@ You can also import a locally produced Stage 3.1 `checked.jsonl` / `screened.jso
   "kind": "skill",
   "prompts": [{"id": "scenario-1", "prompt": "Route this request..."}],
   "model": "Qwen/Qwen2.5-0.5B-Instruct",
-  "device": "auto",
+  "device": "cpu",
   "max_new_tokens": 256
 }
 ```
 
 Returns `202` with `job_id`, `status`, `skill_sha256`, `count` and backend label. Poll `GET /v1/generation-jobs/{job_id}` until `completed` or `failed`, then fetch `GET /v1/generation-jobs/{job_id}/candidates` for unverified rows. Inputs are bounded: 64 prompts, 5,000 characters each and 80,000-character skill. One model job executes at a time. Outputs intentionally lack `verifier.passed=true`.
 
-The server binds only to `127.0.0.1`, uses in-memory jobs and temporary local files, and has no accounts or durable storage. **Never expose it to the internet.** Jobs disappear on process exit; running jobs may continue after closing the browser.
+The server binds only to `127.0.0.1`, uses in-memory jobs and temporary local files, and has no accounts or durable storage. Model inference runs in a separate process so a native Apple MPS crash marks the job as failed without aborting the HTTP server. The default device is CPU; MPS and auto remain opt-in. MPS failures may require matching your macOS and PyTorch versions; do not assume MPS availability means all operations work. **Never expose it to the internet.** Jobs disappear on process exit; running jobs may continue after closing the browser.
 
 ## Production architecture (next)
 

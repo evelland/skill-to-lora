@@ -10,6 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Lock
 import json
@@ -60,7 +62,7 @@ def validate_generation(payload: dict) -> dict:
     model = payload.get("model", DEFAULT_MODEL)
     if not isinstance(model, str) or not (1 <= len(model) <= 200) or any(c.isspace() for c in model):
         raise JobError("Invalid model identifier")
-    device = payload.get("device", "auto")
+    device = payload.get("device", "cpu")
     if device not in ALLOWED_DEVICES:
         raise JobError("Device must be auto, mps, cuda, or cpu")
     tokens = payload.get("max_new_tokens", 256)
@@ -106,11 +108,6 @@ class GenerationJobs:
         with self._lock:
             self._jobs[job_id]["status"] = "running"
         try:
-            if self._distill_fn is None:
-                from skill2lora import core
-                distill = core.distill
-            else:
-                distill = self._distill_fn
             with TemporaryDirectory(prefix="skill2lora-gen-") as root:
                 folder = Path(root)
                 skill_path = folder / "SKILL.md"
@@ -119,8 +116,39 @@ class GenerationJobs:
                 skill_path.write_text(request["source"], encoding="utf-8")
                 prompt_path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n"
                                                for row in request["prompts"]), encoding="utf-8")
-                distill(str(prompt_path), str(skill_path), request["model"], str(output_path),
-                        request["device"], request["max_new_tokens"])
+                if self._distill_fn is not None:
+                    # Tests inject a fake teacher and don't need heavyweight ML deps.
+                    self._distill_fn(str(prompt_path), str(skill_path), request["model"],
+                                     str(output_path), request["device"], request["max_new_tokens"])
+                else:
+                    # A native MPS/Metal NSException aborts Python without raising a
+                    # catchable exception. Isolate model execution in a child process.
+                    work = folder / "request.json"
+                    work.write_text(json.dumps({
+                        "prompts": str(prompt_path), "skill_file": str(skill_path),
+                        "output": str(output_path), "model": request["model"],
+                        "device": request["device"],
+                        "max_new_tokens": request["max_new_tokens"]
+                    }), encoding="utf-8")
+                    log_path = folder / "worker.log"
+                    try:
+                        with log_path.open("w+", encoding="utf-8") as logfile:
+                            result = subprocess.run(
+                                [sys.executable, "-m", "skill2lora.platform.worker", str(work)],
+                                stdin=subprocess.DEVNULL, stdout=logfile,
+                                stderr=subprocess.STDOUT, timeout=3600, check=False)
+                    except subprocess.TimeoutExpired as error:
+                        raise RuntimeError("Model worker exceeded 60 minutes") from error
+                    if result.returncode != 0:
+                        if result.returncode < 0:
+                            raise RuntimeError(
+                                f"Model worker terminated by signal {-result.returncode}. "
+                                "If using MPS, retry with CPU; check macOS/PyTorch compatibility."
+                            )
+                        log_tail = log_path.read_text(encoding="utf-8", errors="replace")[-240:]
+                        raise RuntimeError(
+                            f"Model worker exited with code {result.returncode}: {log_tail}"
+                        )
                 rows = [json.loads(line) for line in output_path.read_text(encoding="utf-8").splitlines()
                         if line.strip()]
             if len(rows) != len(request["prompts"]):

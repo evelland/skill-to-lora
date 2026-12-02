@@ -58,7 +58,7 @@
             <label class="sr-only" for="teacher-model">Teacher model</label>
             <input id="teacher-model" type="text" spellcheck="false" value="Qwen/Qwen2.5-0.5B-Instruct" aria-label="Teacher model ID">
             <label class="sr-only" for="teacher-device">Device</label>
-            <select id="teacher-device" aria-label="Generation device"><option>auto</option><option>mps</option><option>cuda</option><option>cpu</option></select>
+            <select id="teacher-device" aria-label="Generation device"><option value="cpu" selected>cpu</option><option value="mps">mps</option><option value="auto">auto</option><option value="cuda">cuda</option></select>
             <button class="button button-primary" id="start-generation" type="button" disabled>generate ↵</button>
           </div>
           <div class="generation-footer"><span class="tiny-meta" id="generation-status" role="status" aria-live="polite">Requires local Python worker; Vercel hosts the static UI.</span><button class="button button-text" id="download-raw" type="button" disabled>↓ unverified.jsonl</button></div>

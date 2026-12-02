@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 import unittest
 from http.server import ThreadingHTTPServer
@@ -40,6 +41,52 @@ class ValidationTests(unittest.TestCase):
         ):
             with self.subTest(data=patch_data), self.assertRaises((ValueError, TypeError)):
                 generation.validate_generation({**valid, **patch_data})
+
+    def test_default_device_avoids_unstable_mps(self):
+        req = generation.validate_generation({"source": SOURCE, "prompts": PROMPTS})
+        self.assertEqual(req["device"], "cpu")
+        self.assertEqual(generation.validate_generation(
+            {"source": SOURCE, "prompts": PROMPTS, "device": "mps"})["device"], "mps")
+
+    def test_native_mps_crash_isolated_as_failed_job(self):
+        manager = generation.GenerationJobs()
+        try:
+            with patch("skill2lora.platform.generation.subprocess.run",
+                       return_value=subprocess.CompletedProcess(args=["worker"], returncode=-6)):
+                job_id = manager.submit({"source": SOURCE, "prompts": PROMPTS,
+                                         "device": "mps"})["job_id"]
+                for _ in range(100):
+                    status = manager.status(job_id)
+                    if status["status"] == "failed":
+                        break
+                    time.sleep(.01)
+                self.assertEqual(status["status"], "failed")
+                self.assertIn("signal 6", status["error"])
+                self.assertIn("CPU", status["error"])
+        finally:
+            manager.shutdown()
+
+    def test_real_worker_process_receives_bounded_files(self):
+        manager = generation.GenerationJobs()
+        def run_fake_child(args, **kwargs):
+            self.assertEqual(args[1:3], ["-m", "skill2lora.platform.worker"])
+            work = json.loads(Path(args[3]).read_text(encoding="utf-8"))
+            self.assertEqual(work["device"], "cpu")
+            fake_distill(work["prompts"], work["skill_file"], work["model"],
+                         work["output"], work["device"], work["max_new_tokens"])
+            return subprocess.CompletedProcess(args=args, returncode=0)
+        try:
+            with patch("skill2lora.platform.generation.subprocess.run", side_effect=run_fake_child):
+                job_id = manager.submit({"source": SOURCE, "prompts": PROMPTS})["job_id"]
+                for _ in range(100):
+                    status = manager.status(job_id)
+                    if status["status"] in ("completed", "failed"):
+                        break
+                    time.sleep(.01)
+                self.assertEqual(status["status"], "completed", status["error"])
+                self.assertEqual(len(manager.candidates(job_id)["rows"]), 2)
+        finally:
+            manager.shutdown()
 
     def test_completed_job_preserves_teacher_provenance(self):
         manager = generation.GenerationJobs(distill_fn=fake_distill)
