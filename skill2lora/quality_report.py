@@ -112,6 +112,8 @@ def _row_triage(row: dict) -> dict:
         flag("screen_rejected", 60)
     if verifier.get("minor_findings", 0):
         flag("minor_completeness_notes", 25)
+    if row.get("coverage_focus") is not None and row.get("coverage_declared_match") is False:
+        flag("requested_coverage_not_reflected_in_metadata", 35)
     if warnings:
         flag("quality_warnings", 20)
 
@@ -134,6 +136,9 @@ def summarize(rows: list[dict], *, max_queue: int = 12) -> dict:
     dispositions = Counter()
     issues, warnings = Counter(), Counter()
     flagged_rules = Counter()
+    finding_kinds, finding_severities = Counter(), Counter()
+    coverage_recorded = 0
+    coverage_matching = 0
     approval_marked = 0
     placeholder_approvals = 0
     pairs = defaultdict(list)
@@ -156,6 +161,18 @@ def summarize(rows: list[dict], *, max_queue: int = 12) -> dict:
         if v.get("passed") is False and v.get("critical_violation") is False:
             rejected_without_critical += 1
         dispositions[v.get("disposition") or "legacy_ungraded"] += 1
+        if row.get("coverage_focus") is not None:
+            coverage_recorded += 1
+            coverage_matching += row.get("coverage_declared_match") is True
+        for finding in v.get("diagnostic_findings", []) if isinstance(v.get("diagnostic_findings"), list) else []:
+            if isinstance(finding, dict):
+                if isinstance(finding.get("kind"), str):
+                    finding_kinds[finding["kind"]] += 1
+                if isinstance(finding.get("severity"), str):
+                    finding_severities[finding["severity"]] += 1
+                if isinstance(finding.get("rule_ids"), list):
+                    flagged_rules.update(rid for rid in set(finding["rule_ids"])
+                                         if isinstance(rid, str) and re.fullmatch(r"R\d+", rid))
         labels, cautions = _issues(row)
         issues.update(labels)
         warnings.update(cautions)
@@ -216,6 +233,13 @@ def summarize(rows: list[dict], *, max_queue: int = 12) -> dict:
             b: {"total": n, "verifier_pass": passed_by_bucket[b]}
             for b, n in sorted(buckets.items())},
         "verifier_dispositions": dict(sorted(dispositions.items())),
+        "diagnostic_finding_kinds":dict(sorted(finding_kinds.items())),
+        "diagnostic_finding_severities":dict(sorted(finding_severities.items())),
+        "coverage_requests":{
+            "recorded":coverage_recorded,
+            "declared_metadata_matched":coverage_matching,
+            "interpretation":"Assignment agreement does not establish semantic skill coverage",
+        },
         "quality_issue_counts": dict(sorted(issues.items())),
         "quality_warning_counts": dict(sorted(warnings.items())),
         "frequent_cited_rule_ids": dict(sorted(flagged_rules.items(),
@@ -287,6 +311,10 @@ def to_markdown(summary: dict, comparison: dict | None = None) -> str:
         f"{summary['verifier_rejections_without_critical_flag']}",
         f"- Counterfactual pair groups / complete: "
         f"{summary['pairs']['groups']} / {summary['pairs']['complete']}",
+        f"- Behavioral coverage targets recorded / metadata matched: "
+        f"{summary['coverage_requests']['recorded']} / "
+        f"{summary['coverage_requests']['declared_metadata_matched']} "
+        "(not independently verified)",
         f"- Approval flags in export: {summary['approval_marked_in_export']} "
         f"(placeholder notes: {summary['placeholder_approval_notes']}; "
         "not proof of training eligibility)", "",
