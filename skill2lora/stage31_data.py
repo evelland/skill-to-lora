@@ -405,8 +405,18 @@ def _save_rejected_scenario_response(path, bucket, response, rejected, teacher):
     return target
 
 
-def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4, resume=False):
+def propose(skill, plan_path, dim_path, out, teacher, *, count=50, per_batch=4,
+            resume=False, assessment_path=None):
     dims,plan=_load_dimensions(dim_path,skill,plan_path)
+    if assessment_path is not None:
+        from .capability_router import load_assessment
+        assessment=load_assessment(assessment_path,plan,plan_path)
+        status=assessment['routing']['status']
+        if status != 'candidate_text_only':
+            raise ValueError(
+                'Capability preflight blocks text-only scenario synthesis: '
+                +status+'. Use a suitable supervision/runtime strategy or '
+                'reassess the unverified capability proposal.')
     dims['_file_hash']=core.sha256_file(dim_path);dims['_model']=teacher.model
     path=Path(out)
     if path.exists() and not resume:raise FileExistsError('Refusing to overwrite scenarios; use --resume')
