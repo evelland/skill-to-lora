@@ -7,11 +7,26 @@ still required before any training example can be approved.
 """
 from __future__ import annotations
 
+import re
+
 ISSUE_KINDS = frozenset({
     "incorrect_conclusion", "unsupported_claim", "missing_required_behavior",
     "inadequate_evidence", "incomplete_test_plan", "presentation_only",
 })
 SEVERITIES = frozenset({"material", "minor"})
+
+
+def meaningful_review_note(note: object) -> bool:
+    """Reject obvious placeholder signoffs; this is not proof of real review."""
+    if not isinstance(note, str) or len(note.strip()) < 16:
+        return False
+    chars = [char.casefold() for char in note if char.isalnum()]
+    # Long strings of one repeated character, short keyboard patterns and
+    # repeated filler do not qualify as human review explanations.
+    if len(set(chars)) < 6:
+        return False
+    words = re.findall(r"\w+", note.casefold())
+    return not (len(words) > 1 and len(set(words)) == 1)
 
 
 def grade_judge_response(result: dict) -> dict:
