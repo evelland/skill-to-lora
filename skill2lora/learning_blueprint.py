@@ -202,11 +202,17 @@ def choose_coverage_focus(plan: dict, dims: dict, rows: list[dict], bucket: str)
         for rid in dim["rule_ids"] if rid not in universal
     }
     rule_counts = Counter(rid for row in rows for rid in set(row.get("rule_ids", [])))
-    # Fallback covers orphaned requirements without inventing dimension values.
+    # Dimensions need not cover every behavioral rule. Preserve independent
+    # exposure of such source-grounded requirements instead of silently
+    # forgetting about them during value-axis sampling.
     nonuniversal = {r["id"] for r in plan["rules"]} - universal
-    if not linked:
-        linked = nonuniversal
-    target_rules = sorted(linked, key=lambda rid: (rule_counts[rid], rid))[:3]
+    represented = {rid for dim in sorted_axes for rid in dim["rule_ids"]}
+    unmodeled = nonuniversal - represented
+    ranked_linked = sorted(linked, key=lambda rid: (rule_counts[rid], rid))
+    ranked_unmodeled = sorted(unmodeled, key=lambda rid: (rule_counts[rid], rid))
+    target_rules = (ranked_linked[:2] + ranked_unmodeled[:1])[:3]
+    if not target_rules:
+        target_rules = sorted(nonuniversal, key=lambda rid: (rule_counts[rid], rid))[:3]
     return {
         "bucket": bucket,
         "dimension_values": selected,
